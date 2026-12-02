@@ -140,10 +140,11 @@ final class TerminalSession: ObservableObject {
     /// Puts the toolchain in place and readies the in-process tool runner, once: the terminal and Dev mode share it.
     static func setupTools() {
         setupLock.lock(); defer { setupLock.unlock() }
+        let tools = projects.appendingPathComponent("Toolchain")
+        // Installation must remain retryable if Dev mode was opened before the private toolchain was imported.
+        if let pack = Bundle.main.url(forResource: "henge-tools", withExtension: "z"), let did = ProjectMaker.install(pack, in: tools) { HengeLog.log("macapps", "terminal: \(did)") }
         guard !toolsReady else { return }
         toolsReady = true
-        let tools = projects.appendingPathComponent("Toolchain")
-        if let pack = Bundle.main.url(forResource: "henge-tools", withExtension: "z"), let did = ProjectMaker.install(pack, in: tools) { HengeLog.log("macapps", "terminal: \(did)") }
         // The Toolkit's commands (Projects/Toolkit/bin) for the terminal too, after the toolchain's own names.
         let kit = projects.appendingPathComponent("Toolkit/bin")
         var folders: [UnsafePointer<CChar>?] = [UnsafePointer(strdup(tools.appendingPathComponent("bin").path)), UnsafePointer(strdup(kit.path)), nil]

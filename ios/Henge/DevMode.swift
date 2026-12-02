@@ -12,7 +12,12 @@ enum DevTools {
     static func ensureLocalServer() -> Bool {
         let all = tools()
         serverLock.lock(); defer { serverLock.unlock() }
-        if let server = localServer { _ = server.check(); return server.isOpen }
+        if let server = localServer {
+            _ = server.check()
+            guard server.isOpen else { return false }
+            server.export()
+            return true
+        }
         let server = ToolServer(tools: Array(all.values))
         guard server.start() else { return false }
         server.export()
@@ -30,8 +35,8 @@ enum DevTools {
 
     static func tools() -> [String: ToolServer.Tool] {
         lock.lock(); defer { lock.unlock() }
-        if let made { return made }
         TerminalSession.setupTools()
+        if let made { return made }
         let all = ProjectTools.make(folder: TerminalSession.projects, home: TerminalSession.home, token: { GitHubToken.read() },
                                     run: TerminalSession.runTool, program: TerminalSession.runProgram,
                                     stop: { henge_tl_program_stop() }, stopTools: { henge_tl_tool_stop($0) }, shared: Sharing.folder) {

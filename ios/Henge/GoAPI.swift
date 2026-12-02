@@ -10,7 +10,26 @@ enum GoAPI {
         let message: String
         var errorDescription: String? { message }
     }
+    // Also inspect JSON-encoded tool arguments, which can contain escaped strings.
+    static func containsCredential(_ value: Any, key: String) -> Bool {
+        guard !key.isEmpty else { return false }
+        if let string = value as? String {
+            if string.contains(key) { return true }
+            if let data = string.data(using: .utf8),
+               let nested = try? JSONSerialization.jsonObject(with: data),
+               !(nested is String) {
+                return containsCredential(nested, key: key)
+            }
+            return false
+        }
+        if let array = value as? [Any] { return array.contains { containsCredential($0, key: key) } }
+        if let dictionary = value as? [String: Any] {
+            return dictionary.contains { $0.key.contains(key) || containsCredential($0.value, key: key) }
+        }
+        return false
+    }
     static func request(key: String, session: String, messages: [[String: Any]], tools: [[String: Any]]) throws -> URLRequest {
+        guard !containsCredential(messages, key: key) else { throw Failure(message: "Credential detected in conversation; request stopped.") }
         var request = URLRequest(url: endpoint, timeoutInterval: 300)
         request.httpMethod = "POST"
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")

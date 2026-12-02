@@ -182,6 +182,9 @@ private final class GoWorkshopModel: ObservableObject {
                     let request = try GoAPI.request(key: credential, session: session, messages: messages, tools: schemas)
                     let (data, response) = try await URLSession.shared.data(for: request)
                     let message = try GoAPI.decode(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
+                    guard !GoAPI.containsCredential(message, key: credential) else {
+                        throw GoAPI.Failure(message: "Credential detected in agent response; stopped before storing or executing it.")
+                    }
                     let calls = message["tool_calls"] as? [[String: Any]] ?? []
                     if let text = message["content"] as? String, !text.isEmpty { append(text, key: credential) }
                     if calls.isEmpty {

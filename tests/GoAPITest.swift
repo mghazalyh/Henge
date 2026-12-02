@@ -17,6 +17,13 @@ struct GoAPITest {
             do { _ = try GoAPI.decode(Data(bad.utf8), status: 200); fatalError("Unexpected billing/model accepted") }
             catch { }
         }
-        print("PASS Go endpoint, model, tool calls, reasoning and billing safeguards")
+        precondition(GoAPI.containsCredential(["reasoning_content":"secret-token"], key: "secret-token"))
+        precondition(GoAPI.containsCredential(["arguments": #"{"content":"secret\u002dtoken"}"#], key: "secret-token"))
+        precondition(!GoAPI.containsCredential(["content":"normal project data"], key: "secret-token"))
+        do {
+            _ = try GoAPI.request(key: "secret-token", session: "test", messages: [["role":"user","content":"secret-token"]], tools: [])
+            fatalError("Credential leaked into request body")
+        } catch { }
+        print("PASS Go endpoint, model, tool calls, reasoning, credential and billing safeguards")
     }
 }
