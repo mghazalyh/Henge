@@ -18,6 +18,11 @@ on:
   workflow_dispatch: {}
   push:
     branches: [foundry-opencode]
+    paths-ignore:
+      - AGENTS.md
+      - tools/sign-foundry.py
+      - tests/test_foundry_sign.py
+      - .github/workflows/signing-policy.yml
   
 
 permissions:

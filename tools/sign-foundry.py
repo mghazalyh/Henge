@@ -23,7 +23,12 @@ VA = "com.apple.developer.kernel.extended-virtual-addressing"
 DEBUG = "get-task-allow"
 
 def cmd(*args):
-    return subprocess.run(args, check=True, capture_output=True, timeout=90).stdout
+    try:
+        return subprocess.run(args, check=True, capture_output=True, timeout=90).stdout
+    except subprocess.CalledProcessError as e:
+        print("COMMAND_FAILED", args[0], "exit", e.returncode)
+        print(e.stderr.decode(errors="replace"))
+        raise
 
 def digest(path, algo="sha256"):
     with path.open("rb") as stream:
@@ -95,6 +100,7 @@ def checked_zip(ipa):
     # Refuse traversal, duplicate paths and escaping symlinks before macOS ditto extraction.
     with zipfile.ZipFile(ipa) as z:
         names = set()
+        symlinks = set()
         for entry in z.infolist():
             p = pl.PurePosixPath(entry.filename)
             if p.is_absolute() or ".." in p.parts or not p.parts or p.parts[0] != "Payload":
@@ -103,12 +109,16 @@ def checked_zip(ipa):
             if name in names: raise ValueError("Duplicate archive entry: "+name)
             names.add(name)
             if (entry.external_attr >> 16) & 0o170000 == 0o120000:
+                symlinks.add(p)
                 target = z.read(entry).decode()
-                if pl.PurePosixPath(target).is_absolute():
-                    raise ValueError("Absolute symlink: "+name)
+                if pl.PurePosixPath(target).is_absolute() or ".." in pl.PurePosixPath(target).parts:
+                    raise ValueError("Unsafe symlink: "+name)
                 dest = os.path.normpath(str(p.parent / target))
                 if not dest.startswith("Payload/Henge.app/"):
                     raise ValueError("Escaping symlink: "+name)
+        for name in names:
+            if any(parent in symlinks for parent in pl.PurePosixPath(name).parents):
+                raise ValueError("Archive entry descends through symlink: "+name)
         bad = z.testzip()
         if bad: raise ValueError("CRC failure: "+bad)
 
@@ -118,6 +128,9 @@ def bundle_info(bundle, expected):
     exe = bundle/info["CFBundleExecutable"]
     if not exe.is_file() or not os.access(exe,os.X_OK): raise ValueError("Missing executable: "+str(exe))
     cmd("/usr/bin/xcrun","lipo","-verify_arch","arm64",str(exe))
+    platform = cmd("/usr/bin/xcrun","vtool","-show-build",str(exe)).decode()
+    if not re.search(r"^\s*platform\s+(IOS|2)\s*$",platform,re.MULTILINE):
+        raise ValueError("Not an iOS device binary: "+str(exe))
     return info
 
 def targets(app):
@@ -165,23 +178,35 @@ def publish(ipa, info, report, public, base, lan):
     page=('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
           '<title>Foundry</title><h1>Foundry '+html.escape(str(info["CFBundleVersion"]))+'</h1><p><a href="'+
           html.escape(install,quote=True)+'">Install Foundry</a></p><p>Physical installation is not yet verified.</p>').encode()
-    # Publish the installer only after verifying the HTTPS payload and manifest.
-    with (public/ipa.name).open("xb") as out,ipa.open("rb") as src: shutil.copyfileobj(src,out)
-    with (public/manifest_name).open("xb") as out: out.write(manifest)
-    with urllib.request.urlopen(manifest_url,timeout=30) as response:
-        if response.status!=200 or response.read()!=manifest: raise ValueError("HTTPS manifest mismatch")
-    with urllib.request.urlopen(ipa_url,timeout=90) as response:
-        if response.status!=200: raise ValueError("HTTPS IPA download failed")
-        h=hashlib.sha256()
-        for block in iter(lambda:response.read(1024*1024),b""): h.update(block)
-        if h.hexdigest()!=report["sha256"]: raise ValueError("HTTPS IPA checksum mismatch")
-    with (public/page_name).open("xb") as out: out.write(page)
-    url=lan.rstrip("/")+"/"+urllib.parse.quote(page_name)
-    with urllib.request.urlopen(url,timeout=30) as response:
-        if response.status!=200 or response.read()!=page: raise ValueError("LAN installer page mismatch")
-    report.update({"https_manifest":manifest_url,"https_ipa":ipa_url,"lan_installer":url,"https_checksum_match":True})
-    with (public/(ipa.name+".sha256")).open("x") as out: out.write(report["sha256"]+"  "+ipa.name+"\n")
-    with (public/(ipa.name+".verification.json")).open("x") as out: json.dump(report,out,indent=2)
+    # Only remove files this invocation created if publication fails; existing releases are immutable.
+    created=[]
+    def write_new(name, data):
+        target=public/name
+        with target.open("xb") as out:
+            created.append(target)
+            out.write(data)
+    try:
+        with (public/ipa.name).open("xb") as out,ipa.open("rb") as src:
+            created.append(public/ipa.name)
+            shutil.copyfileobj(src,out)
+        write_new(manifest_name, manifest)
+        with urllib.request.urlopen(manifest_url,timeout=30) as response:
+            if response.status!=200 or response.read()!=manifest: raise ValueError("HTTPS manifest mismatch")
+        with urllib.request.urlopen(ipa_url,timeout=90) as response:
+            if response.status!=200: raise ValueError("HTTPS IPA download failed")
+            h=hashlib.sha256()
+            for block in iter(lambda:response.read(1024*1024),b""): h.update(block)
+            if h.hexdigest()!=report["sha256"]: raise ValueError("HTTPS IPA checksum mismatch")
+        write_new(page_name, page)
+        url=lan.rstrip("/")+"/"+urllib.parse.quote(page_name)
+        with urllib.request.urlopen(url,timeout=30) as response:
+            if response.status!=200 or response.read()!=page: raise ValueError("LAN installer page mismatch")
+        report.update({"https_manifest":manifest_url,"https_ipa":ipa_url,"lan_installer":url,"https_checksum_match":True})
+        write_new(ipa.name+".sha256",(report["sha256"]+"  "+ipa.name+"\n").encode())
+        write_new(ipa.name+".verification.json",json.dumps(report,indent=2).encode())
+    except Exception:
+        for path in reversed(created): path.unlink()
+        raise
     print("SAFARI_INSTALL_URL="+url)
 
 def main():
@@ -227,7 +252,7 @@ def main():
             cmd("/usr/bin/codesign","--verify","--strict","--verbose=4",str(code))
         verify_bundle(helper,selected[1]);verify_bundle(app,selected[0])
         packed=root/"signed.ipa"
-        cmd("/usr/bin/ditto","-c","-k","--keepParent",str(root/"Payload"),str(packed))
+        cmd("/usr/bin/ditto","-c","-k","--norsrc","--keepParent",str(root/"Payload"),str(packed))
         checked_zip(packed)
         verify=root/"reextracted"
         cmd("/usr/bin/ditto","-x","-k",str(packed),str(verify))
