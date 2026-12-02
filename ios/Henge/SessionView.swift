@@ -525,6 +525,9 @@ struct SessionView: View {
                          : "Once for each Mac: open Terminal on the Mac, tap this, then press Return. When macOS asks about henge-agent and local networks, choose Allow. It types \(Sharing.setUpCommand) and needs the Mac's keyboard layout to be U.S.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                Section("Workshop") {
+                    NavigationLink("Open Workshop") { WorkshopView() }
+                }
                 Section("Lighter macOS") {
                     Button("Type the Lighter macOS Command") {
                         showDetails = false

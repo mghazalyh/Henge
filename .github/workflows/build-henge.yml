@@ -16,6 +16,9 @@ name: Build Henge IPA
 # Manual only (Actions tab > Build Henge IPA > Run workflow): pushes to main don't build an IPA.
 on:
   workflow_dispatch: {}
+  push:
+    branches: [main, foundry-workshop]
+
 
 env:
   HUSK: ${{ github.workspace }}/Husk
@@ -25,7 +28,13 @@ env:
   IOS_DEPS: ${{ github.workspace }}/Husk/build/ios-arm64/sysroot
 
 jobs:
+  workshop-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests -p 'test_workshop.py' -v
   build:
+    needs: workshop-tests
     # Xcode 27 image (arm64, GA since Oct 2026). Plain `xcode-27` is a standard
     # runner, so it's free on public repos; `xcode-27-xlarge` is a paid larger
     # runner. Table: https://github.com/actions/runner-images#available-images
@@ -46,6 +55,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Leviidev/Husk
+          ref: afe83d45b31194c4cc9f7b3db7ec2c757db8346e
           path: Husk
 
       - name: Cache Husk's sources and prebuilt iOS pieces
@@ -59,7 +69,8 @@ jobs:
       - name: Install build tools
         run: |
           set -euxo pipefail
-          brew install xcodegen meson ninja pkg-config
+          for tool in xcodegen meson ninja pkg-config cmake; do command -v "$tool" >/dev/null || brew install "$tool"; done
+          mkdir -p "$HOME/Desktop"
           # Runner images ship rustup; add the iOS target if it's missing.
           rustup target add aarch64-apple-ios || {
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
@@ -89,6 +100,13 @@ jobs:
         working-directory: Henge
         run: zsh ios/scripts/fetch_deps.sh
 
+      - name: Rebuild patched StikJIT
+        working-directory: Henge
+        run: |
+          bash ci/build-stikjit.sh "$GITHUB_WORKSPACE/StikJIT"
+          rm -rf ios/deps/StikJIT.xcframework
+          ditto "$GITHUB_WORKSPACE/StikJIT/StikJIT.xcframework" ios/deps/StikJIT.xcframework
+
       - name: Build the restore stack (libirecovery, usbmuxd, idevicerestore)
         working-directory: Henge
         run: zsh tools/build_ios_restore.sh
@@ -99,7 +117,9 @@ jobs:
 
       - name: Package Henge.ipa
         working-directory: Henge
-        run: zsh ios/scripts/package_ipa.sh
+        run: |
+          zsh ios/scripts/package_ipa.sh
+          unzip -l "$HOME/Desktop/Henge.ipa" | grep 'Payload/Henge.app/workshop.py'
 
       - name: Upload Henge.ipa
         uses: actions/upload-artifact@v4
