@@ -1,0 +1,54 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+enum GoAPI {
+    static let endpoint = URL(string: "https://opencode.ai/inference/go/openai/v1/chat/completions")!
+    static let model = "deepseek-v4.1-flash"
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+    static func request(key: String, session: String, messages: [[String: Any]], tools: [[String: Any]]) throws -> URLRequest {
+        var request = URLRequest(url: endpoint, timeoutInterval: 300)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("FoundryGo/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(session, forHTTPHeaderField: "x-opencode-session")
+        var body: [String: Any] = ["model": model, "messages": messages, "stream": false, "max_tokens": 8192]
+        if !tools.isEmpty { body["tools"] = tools }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+    static func decode(_ data: Data, status: Int) throws -> [String: Any] {
+        guard status == 200 else { throw Failure(message: "OpenCode Go HTTP \(status)") }
+        guard let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let usage = payload["usage"] as? [String: Any],
+              let billing = usage["opencode"] as? [String: Any],
+              billing["billing_source"] as? String == "go",
+              let cost = usage["cost"] as? NSNumber, cost.doubleValue == 0 else {
+            throw Failure(message: "Stopped: server did not confirm Go billing at zero additional cost. Check your Console usage settings.")
+        }
+        guard payload["model"] as? String == model,
+              let choices = payload["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any] else {
+            throw Failure(message: "Unexpected model or missing response message")
+        }
+        var result: [String: Any] = ["role": "assistant", "content": message["content"] ?? NSNull()]
+        for name in ["tool_calls", "reasoning_content"] {
+            if let value = message[name] { result[name] = value }
+        }
+        return result
+    }
+    static func schema(name: String, description: String, inputs: [(String, String, String)], required: [String] = []) -> [String: Any] {
+        var properties: [String: Any] = [:]
+        for (key, type, detail) in inputs {
+            properties[key] = ["type": type, "description": detail]
+        }
+        return ["type": "function", "function": ["name": name, "description": description, "parameters": [
+            "type": "object", "properties": properties, "required": required, "additionalProperties": false
+        ]]]
+    }
+}

@@ -216,7 +216,7 @@ enum ProjectTools {
                 let b = ProjectBuilder(root: p, run: run)
                 b.tools = tools
                 // A kit may hold a program that needs the memory a second compiler would take.
-                b.lanes = FileManager.default.fileExists(atPath: p.appendingPathComponent("henge-build.json").path) ? 1 : 3
+                b.lanes = 1 // One compiler job at a time on iPhone.
                 b.shell = { shell.run($0, in: p, timeout: 3600) }
                 let r = b.build { log("build: \($0)") }
                 log(r.text.components(separatedBy: "\n")[0])

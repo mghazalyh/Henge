@@ -1,4 +1,4 @@
-# Getting started with Foundry
+# Getting started with Foundry — OpenCode Go edition
 
 Foundry lets you build and port apps **on your iPhone**, with Claude Code doing most of the work.
 You describe what you want ("port this game to iPhone"), Claude writes the code, builds it
@@ -38,7 +38,11 @@ Documents/
   Shared/         files you want to move in or out (IPAs, zips, logs)
 ```
 
-## 4. Start Claude Code
+## 4. Start the OpenCode Go workshop
+
+Open the first tab, **OpenCode Go**, enter your own Go API key, and optionally save it in the device-only Keychain. The native agent uses DeepSeek V4.1 Flash and the existing Foundry tools directly; no Claude executable or account is required. It can download a public repository, edit files, run shell commands, build, inspect errors, and export an unsigned IPA. Keep the app in the foreground. Continue an interrupted task after reopening using its saved project history. The Go endpoint is fixed; the app stops subsequent requests if the response does not report Go billing with zero additional charge. Disable paid extra usage in Console if you want to prevent overages.
+
+### Original upstream Claude instructions (not needed for this edition)
 
 1. Turn on Settings › **Mac apps without macOS**.
 2. Bring in Claude Code: put the macOS arm64 `claude` program file in Files › Foundry › Mac Apps.

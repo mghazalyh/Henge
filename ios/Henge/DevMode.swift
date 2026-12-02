@@ -4,6 +4,29 @@ import SwiftUI
 enum DevTools {
     private static let lock = NSLock()
     private static var made: [String: ToolServer.Tool]?
+    private static var localServer: ToolServer?
+    private static let serverLock = NSLock()
+    private static let commandQueue = DispatchQueue(label: "henge.go.tools", qos: .userInitiated)
+
+    // Preserve the existing build server for xcodebuild/devtools.py callbacks.
+    static func ensureLocalServer() -> Bool {
+        let all = tools()
+        serverLock.lock(); defer { serverLock.unlock() }
+        if let server = localServer { _ = server.check(); return server.isOpen }
+        let server = ToolServer(tools: Array(all.values))
+        guard server.start() else { return false }
+        server.export()
+        localServer = server
+        return true
+    }
+
+    static func goCall(_ name: String, _ args: [String: Any], done: @escaping (Bool, String) -> Void) {
+        commandQueue.async {
+            guard ensureLocalServer() else { done(false, "Cannot start local build helper"); return }
+            let result = tools()[name]?.call(args) ?? (false, "Unknown tool")
+            done(result.0, result.1)
+        }
+    }
 
     static func tools() -> [String: ToolServer.Tool] {
         lock.lock(); defer { lock.unlock() }
