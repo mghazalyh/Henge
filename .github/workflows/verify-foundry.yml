@@ -1,0 +1,41 @@
+name: Verify Foundry runtime and live Go API
+on:
+  workflow_dispatch:
+  push:
+    branches: [foundry-opencode]
+    paths:
+      - 'ios/Henge/GoAPI.swift'
+      - 'ios/Henge/GoWorkshop.swift'
+      - 'tests/GoLiveTest.swift'
+      - '.github/workflows/verify-foundry.yml'
+permissions:
+  contents: read
+jobs:
+  translation:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute upstream translation and JIT bridge tests on ARM64 macOS
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          make test-tl-glue
+          make test-tl-throw
+  live-go:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile actual app API adapter and live probe
+        run: xcrun --sdk macosx swiftc -swift-version 5 ios/Henge/GoAPI.swift tests/GoLiveTest.swift -o "$RUNNER_TEMP/go-live"
+      - name: Require real Go credentials and execute two live API requests
+        env:
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$OPENCODE_GO_API_KEY" ]; then
+            echo "::error::Live verification not executed: configure OPENCODE_GO_API_KEY in repository Actions secrets."
+            exit 1
+          fi
+          "$RUNNER_TEMP/go-live"

@@ -145,6 +145,89 @@ private final class GoWorkshopModel: ObservableObject {
         try FileManager.default.copyItem(at: url, to: folder.appendingPathComponent(name))
         return "Attachments/" + name
     }
+    func verifyDevice() {
+        guard !busy else { return }
+        let credential = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !credential.isEmpty else { notice = "Enter your Go API key."; return }
+        guard JITBootstrap.ready, !TerminalSession.shared.started else { notice = "Enable JIT in a fresh Foundry session."; return }
+        guard FileManager.default.fileExists(atPath: TerminalSession.projects.appendingPathComponent("Toolchain/bin/clang").path) else { notice = "Import the private Toolchain first."; return }
+        busy = true
+        notice = "Running physical device checks…"
+        Task {
+            defer { busy = false }
+            let folder = "GoSmoke-" + UUID().uuidString
+            let root = TerminalSession.projects.appendingPathComponent(folder)
+            var evidence: [String] = []
+            func record(_ line: String) {
+                evidence.append(line)
+                append(line, key: credential)
+            }
+            func run(_ name: String, _ args: [String: Any]) async throws -> String {
+                let data = try JSONSerialization.data(withJSONObject: args)
+                let (ok, output) = await GoLocal.invoke(name, raw: String(decoding: data, as: UTF8.self))
+                guard ok else { throw GoAPI.Failure(message: name + ": " + output) }
+                return output
+            }
+            do {
+                #if targetEnvironment(simulator)
+                throw GoAPI.Failure(message: "Physical iPhone/iPad required; simulator is not device proof.")
+                #else
+                record("Device runtime: iOS " + ProcessInfo.processInfo.operatingSystemVersionString)
+                record("Build: " + (Bundle.main.object(forInfoDictionaryKey: "HengeBuildCommit") as? String ?? "unknown"))
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                let version = try await run("run_command", ["folder":folder,"command":"clang --version","timeout_seconds":120])
+                guard version.lowercased().contains("clang version") else { throw GoAPI.Failure(message: "Unexpected clang output: " + version) }
+                record("PASS clang: " + version)
+                let manifest: [String: Any] = ["name":"Smoke","kind":"tool","sources":["main.c"]]
+                try JSONSerialization.data(withJSONObject: manifest).write(to: root.appendingPathComponent("henge-project.json"), options: .atomic)
+                let source = root.appendingPathComponent("main.c")
+                try Data("int main(void) { invalid_identifier; }\n".utf8).write(to: source)
+                let badArgs = try JSONSerialization.data(withJSONObject: ["project":folder])
+                let bad = await GoLocal.invoke("build", raw: String(decoding: badArgs, as: UTF8.self))
+                guard !bad.0, bad.1.contains("invalid_identifier") else { throw GoAPI.Failure(message: "Expected compiler diagnostic, got: " + bad.1) }
+                record("PASS compiler error reproduced: " + bad.1)
+                let live = try await GoAPI.liveProbe(key: credential) { challenge in
+                    let code = "#include <stdio.h>\nint main(void) { puts(\"\(challenge)\"); return 0; }\n"
+                    try Data(code.utf8).write(to: source, options: .atomic)
+                    let built = try await run("build", ["project":folder])
+                    guard built.contains("BUILD OK") else { throw GoAPI.Failure(message: built) }
+                    record("PASS repaired C build: " + built)
+                    let output = try await run("run_command", ["folder":folder,"command":"./build/Smoke","timeout_seconds":120])
+                    guard output.components(separatedBy: .newlines).contains(challenge) else { throw GoAPI.Failure(message: "Compiled program did not print challenge: " + output) }
+                    record("PASS compiled C program executed: " + output)
+                    return "DEVICE-" + UUID().uuidString
+                }
+                record(live)
+                let appManifest: [String: Any] = ["name":"SmokeApp","bundle_id":"com.example.foundrysmoke","sources":["app.m"],"frameworks":["UIKit"]]
+                try JSONSerialization.data(withJSONObject: appManifest).write(to: root.appendingPathComponent("henge-project.json"), options: .atomic)
+                try Data("#import <UIKit/UIKit.h>\nint main(int argc, char **argv) { @autoreleasepool { return UIApplicationMain(argc, argv, nil, nil); } }\n".utf8).write(to: root.appendingPathComponent("app.m"))
+                let appBuild = try await run("build", ["project":folder])
+                guard appBuild.contains("BUILD OK"), appBuild.contains("unsigned IPA") else { throw GoAPI.Failure(message: appBuild) }
+                record("PASS iPhone app build: " + appBuild)
+                let ipa = root.appendingPathComponent("SmokeApp.ipa")
+                let data = try Data(contentsOf: ipa)
+                guard data.starts(with: [0x50,0x4b,0x03,0x04]), data.range(of: Data("Payload/SmokeApp.app/Info.plist".utf8)) != nil,
+                      data.range(of: Data("Payload/SmokeApp.app/SmokeApp".utf8)) != nil else { throw GoAPI.Failure(message: "Expected IPA bundle entries absent") }
+                let result = try await run("export_ipa", ["path":folder + "/SmokeApp.ipa"])
+                record("PASS IPA exported: " + result)
+                if let range = result.range(of: "Exported to Shared/") { exported = Sharing.folder.appendingPathComponent(String(result[range.upperBound...])) }
+                notice = "Device smoke passed; generated IPA signing and launch are not tested."
+                #endif
+            } catch {
+                let failure = error.localizedDescription.replacingOccurrences(of: credential, with: "[REDACTED]")
+                record("FAIL: " + failure)
+                notice = "Device smoke failed; see output."
+            }
+            do {
+                let fm = FileManager.default
+                try fm.createDirectory(at: Sharing.folder, withIntermediateDirectories: true)
+                let report = Sharing.folder.appendingPathComponent(folder + ".txt")
+                try Data(evidence.joined(separator: "\n").replacingOccurrences(of: credential, with: "[REDACTED]").utf8).write(to: report, options: .atomic)
+                append("Evidence: Shared/" + report.lastPathComponent, key: credential)
+            } catch { append("Report write failed: " + error.localizedDescription, key: credential) }
+        }
+    }
+
     func start(_ prompt: String) {
         guard !busy else { return }
         let credential = key.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -240,6 +323,7 @@ struct GoWorkshopView: View {
                     LabeledContent("Model", value: "DeepSeek V4.1 Flash")
                     SecureField("API key", text: $agent.key).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(agent.busy)
                     Button("Save or clear key in Keychain") { agent.saveKey() }.disabled(agent.busy)
+                    Button("Verify on this iPhone") { agent.verifyDevice() }.disabled(agent.busy || !ready || !installed)
                     Text("Go endpoint only. Unexpected billing stops subsequent requests. Disable paid extra usage in Console.").font(.caption)
                 }
                 Section("Project") {

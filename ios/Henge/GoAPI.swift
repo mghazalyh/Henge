@@ -71,3 +71,44 @@ enum GoAPI {
         ]]]
     }
 }
+
+extension GoAPI {
+    // A live two-round exchange using a real, locally generated challenge result.
+    // Same request builder, billing validation and message format as the coding agent.
+    static func liveProbe(key: String, execute: (String) async throws -> String) async throws -> String {
+        let session = UUID().uuidString
+        let challenge = UUID().uuidString
+        let schema = schema(name: "verify_local", description: "Run the local verification and return its result.", inputs: [("challenge", "string", "Exact challenge from the user")], required: ["challenge"])
+        var history: [[String: Any]] = [
+            ["role":"system","content":"Call verify_local exactly once with the given challenge. After the tool returns, output its exact result alone, without formatting or additional tool calls."],
+            ["role":"user","content":"Call verify_local with challenge " + challenge]
+        ]
+        func send(_ messages: [[String: Any]]) async throws -> [String: Any] {
+            let req = try request(key: key, session: session, messages: messages, tools: [schema])
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let message = try decode(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
+            guard !containsCredential(message, key: key) else { throw Failure(message: "Credential in probe response") }
+            return message
+        }
+        let first = try await send(history)
+        guard let calls = first["tool_calls"] as? [[String: Any]], calls.count == 1,
+              let call = calls.first, let id = call["id"] as? String, !id.isEmpty,
+              let fn = call["function"] as? [String: Any], fn["name"] as? String == "verify_local",
+              let raw = fn["arguments"] as? String,
+              let args = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+              args["challenge"] as? String == challenge else {
+            throw Failure(message: "Live probe did not return the expected function call")
+        }
+        let result = try await execute(challenge)
+        guard !result.isEmpty, !containsCredential(result, key: key) else { throw Failure(message: "Unsafe or empty probe result") }
+        history.append(first)
+        history.append(["role":"tool","tool_call_id":id,"content":result])
+        let second = try await send(history)
+        guard (second["tool_calls"] as? [[String: Any]] ?? []).isEmpty,
+              let text = second["content"] as? String,
+              text.trimmingCharacters(in: .whitespacesAndNewlines) == result else {
+            throw Failure(message: "Live probe did not return the exact local tool result")
+        }
+        return "PASS: two live requests, matching model, Go billing, zero cost, function arguments and tool-result continuation"
+    }
+}
