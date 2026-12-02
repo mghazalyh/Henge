@@ -247,7 +247,7 @@ int henge_tl_run(const char *path, const char *out_path, char *err, size_t errle
     HengeDualMapping *jit = henge_ios_jit_get_mapping();
     if (!jit || !jit->rw_addr || !jit->rx_addr) return snprintf(err, errlen, "Turn on JIT first."), -1;
     if (jit->size < 4 * (size_t)TL_REGION) return snprintf(err, errlen, "The JIT region is too small."), -1;
-    TlHost host;
+    static TlHost host;
     memset(&host, 0, sizeof host);
     size_t at = jit->size - TL_REGION;
     tl_host_init_region(&host, jit->rx_addr + at, jit->rw_addr + at, TL_REGION);
@@ -288,4 +288,52 @@ int henge_tl_run(const char *path, const char *out_path, char *err, size_t errle
     int code = atomic_load(&exit_code);
     fprintf(stderr, "henge: tl: %s returned %d\n", path, code);
     return code;
+}
+
+/* Direct workshop mode is separate from the old single-app entry point. */
+static pthread_mutex_t workshop_lock = PTHREAD_MUTEX_INITIALIZER;
+static TlHost workshop_host;
+static int workshop_active;
+int henge_workshop_run(const char *path, char *const argv[], char *const envp[], const char *out_path, char *err, size_t errlen) {
+    pthread_mutex_lock(&workshop_lock);
+    int rc = -1, saved1 = -1, saved2 = -1, out = -1;
+    if (!workshop_active && atomic_load(&henge_tl_ran)) {
+        snprintf(err, errlen, "Another translation session was used; restart Henge first"); goto done;
+    }
+    int vm = henge_vm_state();
+    if (vm == 1 || vm == 3 || vm == 4) {
+        snprintf(err, errlen, "Stop the Mac and restart Henge for direct mode"); goto done;
+    }
+    if (!workshop_active) {
+        HengeDualMapping *jit = henge_ios_jit_get_mapping();
+        size_t keep = (size_t)16 << 20;
+        if (!jit || !jit->rw_addr || !jit->rx_addr || jit->size < ((size_t)256 << 20)) {
+            snprintf(err, errlen, "Enable JIT and use a larger code cache"); goto done;
+        }
+        tl_host_init_region(&workshop_host, jit->rx_addr + keep, jit->rw_addr + keep, jit->size - keep);
+        workshop_host.map_install_name = tl_ios_map_install_name;
+        workshop_host.log = log_line;
+        workshop_host.strict = 1;
+        workshop_host.no_processes = 1;
+        workshop_host.processes_as_threads = 1;
+        workshop_host.workshop_serial = 1;
+        atomic_store(&henge_tl_ran, 1);
+        atomic_store(&runs, 1);
+        workshop_active = 1;
+    }
+    out = open(out_path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    if (out < 0) { snprintf(err, errlen, "Cannot open command log: %s", strerror(errno)); goto done; }
+    fflush(NULL);
+    saved1 = dup(STDOUT_FILENO); saved2 = dup(STDERR_FILENO);
+    if (saved1 < 0 || saved2 < 0 || dup2(out, STDOUT_FILENO) < 0 || dup2(out, STDERR_FILENO) < 0) {
+        snprintf(err, errlen, "Cannot capture command output"); goto done;
+    }
+    rc = tl_workshop_run(&workshop_host, path, argv, envp, err, errlen);
+done:
+    fflush(NULL);
+    if (saved1 >= 0) { dup2(saved1, STDOUT_FILENO); close(saved1); }
+    if (saved2 >= 0) { dup2(saved2, STDERR_FILENO); close(saved2); }
+    if (out >= 0) close(out);
+    pthread_mutex_unlock(&workshop_lock);
+    return rc;
 }

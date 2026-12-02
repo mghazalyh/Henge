@@ -68,6 +68,18 @@ jobs:
             Husk/build
           key: husk-ios-arm64-${{ hashFiles('Husk/scripts/build_ios.sh', 'Husk/scripts/fetch_sources.sh') }}
 
+      - name: Test standalone namespace runner and IPA archive
+        working-directory: Henge
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/workshop-ci
+          xcrun clang -target arm64-apple-macos13 tl/tests/workshop_guest.c -o /tmp/workshop-ci/guest
+          xcrun clang -O2 -fblocks -fobjc-arc tl/tests/workshop_driver.c tl/loader/tl_loader.c tl/loader/tl_tlv.S tl/loader/tl_bundle.m tl/loader/tl_stubs.m -framework Foundation -o /tmp/workshop-ci/driver
+          /tmp/workshop-ci/driver /tmp/workshop-ci/guest
+          xcrun swiftc ios/Henge/WorkshopArchive.swift tests/WorkshopArchiveTest.swift -o /tmp/workshop-ci/archive-test
+          /tmp/workshop-ci/archive-test /tmp/workshop-ci
+          unzip -t /tmp/workshop-ci/Sample.ipa
+
       - name: Install build tools
         run: |
           set -euxo pipefail
