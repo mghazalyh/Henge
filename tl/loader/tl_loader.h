@@ -52,6 +52,7 @@ typedef struct TlHost {
        bootstrap names programs meet each other by are answered to match. What iOS needs for apps built from
        several processes (Chrome's renderers, Steam's web helper). */
     int processes_as_threads;
+    int workshop_serial; /* bounded sequential CLI mode, no child processes */
     /* Called when such a process starts, with its namespace and executable (the host adopts its bundle). */
     void (*process_started)(int ns, const char *path);
     /* Address space the host holds for the program's large reservations (4 GB or more, no access yet: Chromium's
@@ -86,6 +87,8 @@ void tl_adopt_ns_bundle(int ns, const char *app_path);
 void *tl_main_bundle(void);
 /* Calls the executable's main. */
 int tl_run_main(TlImage *exe, int argc, const char **argv, const char **envp);
+/* The host must have process namespaces enabled and remain alive until app exit. */
+int tl_workshop_run(TlHost *host, const char *path, char *const argv[], char *const envp[], char *err, size_t errlen);
 
 /* The libSystem calls through which a program finds and loads code while it runs (dlopen, dlsym, dladdr, dlerror,
    _NSGetExecutablePath, the _dyld_* list of images) answered by this loader, so code the program loads itself is

@@ -1872,6 +1872,7 @@ static char **copy_strings(char *const *v, int *count) {
 /* A program of the app's own: one we start as a process here. Inside its bundle (or beside a bare program), or a
    Mach-O in the app's home (Steam's client, which its launcher installs in Library/Application Support). */
 static int is_guest_program(const char *path) {
+    if (g_host && g_host->workshop_serial) return 0;
     if (!path || is_system_path(path) || !strncmp(path, "/usr/", 5) || !strncmp(path, "/bin/", 5) || !strncmp(path, "/sbin/", 6) ||
         !strncmp(path, "/Library/Apple/", 15) || !strncmp(path, "/System/", 8))
         return 0;
@@ -1908,7 +1909,7 @@ static void proc_finish(TlProc *p, int status) {
         dispatch_source_merge_data((dispatch_source_t)p->exit_watchers[i], DISPATCH_PROC_EXIT);
         dispatch_release((dispatch_source_t)p->exit_watchers[i]);
     }
-    if (!getenv("TL_NO_SIGCHLD")) kill(getpid(), SIGCHLD); /* as the kernel tells a parent (libuv reaps its children on it) */
+    if (!g_host->workshop_serial && !getenv("TL_NO_SIGCHLD")) kill(getpid(), SIGCHLD); /* as the kernel tells a parent (libuv reaps its children on it) */
 }
 
 /* A process started here has no kernel pid: the kernel would report a watch on it as "already exited" at once (so
@@ -1976,6 +1977,34 @@ static TlProc *proc_load(const char *path, int parent_ns, char *const argv[], ch
     p->exe = exe;
     if (g_host->process_started) g_host->process_started(ns, path);
     return p;
+}
+
+/* Standalone workshop: a fresh namespace for each sequential command. Never reset
+   the executable allocator or unload images: ObjC/Swift may retain references.
+   The iOS bridge serializes callers and keeps host storage alive. */
+int tl_workshop_run(TlHost *host, const char *path, char *const argv[], char *const envp[], char *err, size_t errlen) {
+    if (!host || !host->workshop_serial || !host->processes_as_threads || !argv || !argv[0]) {
+        set_err(err, errlen, "Invalid workshop host or arguments");
+        return -1;
+    }
+    if (g_host && g_host != host) {
+        set_err(err, errlen, "Another translation session is already active; restart Henge");
+        return -1;
+    }
+    g_host = host;
+    TlProc *p = proc_new(0, argv, envp);
+    if (!p) { set_err(err, errlen, "Namespace limit reached; restart Henge to reclaim JIT memory"); return -1; }
+    p->exe = load_and_link(path, p->ns, err, errlen);
+    if (!p->exe) return -1;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 16u << 20);
+    int rc = pthread_create(&p->thread, &attr, proc_thread, p);
+    pthread_attr_destroy(&attr);
+    if (rc) { set_err(err, errlen, "Could not start command thread: %s", strerror(rc)); return -1; }
+    rc = pthread_join(p->thread, NULL);
+    if (rc || !p->done) { set_err(err, errlen, "Command did not return cleanly"); return -1; }
+    return p->status;
 }
 
 /* A Chromium helper's switches for running inside the app: its sandbox policy would come through an inherited file
@@ -2061,6 +2090,7 @@ static void rt_malloc_zone_unregister(malloc_zone_t *zone) {
 /* Which programs start as processes here: Chromium's child processes (--type=renderer, utility, gpu-process...).
    Anything else a program starts (a notification helper app, an updater) is refused as on iOS. */
 static int wanted_process(char *const argv[]) {
+    if (g_host && g_host->workshop_serial) return 0;
     if (getenv("TL_ALL_PROCESSES")) return 1; /* a test switch */
     /* Each started process holds its own copy of the program's code (Chrome's is 245 MB): only the helpers a
        window needs. Renderers and the GPU process draw; of Chromium's utility services, storage (kept out of the

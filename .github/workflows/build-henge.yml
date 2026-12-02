@@ -13,9 +13,19 @@
 
 name: Build Henge IPA
 
-# Manual only (Actions tab > Build Henge IPA > Run workflow): pushes to main don't build an IPA.
+# Build on pushes to the workshop branch or main, or run manually from Actions.
 on:
   workflow_dispatch: {}
+  push:
+    branches: [main, foundry-workshop]
+  
+
+permissions:
+  contents: read
+
+concurrency:
+  group: henge-build-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   HUSK: ${{ github.workspace }}/Husk
@@ -25,7 +35,13 @@ env:
   IOS_DEPS: ${{ github.workspace }}/Husk/build/ios-arm64/sysroot
 
 jobs:
+  workshop-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests -p 'test_workshop.py' -v
   build:
+    needs: workshop-tests
     # Xcode 27 image (arm64, GA since Oct 2026). Plain `xcode-27` is a standard
     # runner, so it's free on public repos; `xcode-27-xlarge` is a paid larger
     # runner. Table: https://github.com/actions/runner-images#available-images
@@ -46,6 +62,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Leviidev/Husk
+          ref: afe83d45b31194c4cc9f7b3db7ec2c757db8346e
           path: Husk
 
       - name: Cache Husk's sources and prebuilt iOS pieces
@@ -56,10 +73,43 @@ jobs:
             Husk/build
           key: husk-ios-arm64-${{ hashFiles('Husk/scripts/build_ios.sh', 'Husk/scripts/fetch_sources.sh') }}
 
+      - name: Select a working Xcode 27 SDK
+        run: |
+          set -euo pipefail
+          probe="$(mktemp -t henge-sdk-probe).m"
+          printf '#import <Foundation/Foundation.h>\nint main(void) { return 0; }\n' > "$probe"
+          for xcode in /Applications/Xcode_27.2.app /Applications/Xcode_27.app /Applications/Xcode_27.1.app; do
+            test -d "$xcode/Contents/Developer" || continue
+            export DEVELOPER_DIR="$xcode/Contents/Developer"
+            sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+            echo "Checking $DEVELOPER_DIR ($sdk)"
+            if xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -isysroot "$sdk" -fsyntax-only -x objective-c "$probe"; then
+              echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+              xcodebuild -version
+              rm -f "$probe"
+              exit 0
+            fi
+          done
+          echo "::error::All installed Xcode 27 iPhoneOS SDKs failed Foundation header preflight"
+          exit 1
+
+      - name: Test standalone namespace runner and IPA archive
+        working-directory: Henge
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/workshop-ci
+          xcrun clang -target arm64-apple-macos13 tl/tests/workshop_guest.c -o /tmp/workshop-ci/guest
+          xcrun clang -O2 -fblocks -fobjc-arc tl/tests/workshop_driver.c tl/loader/tl_loader.c tl/loader/tl_tlv.S tl/loader/tl_bundle.m tl/loader/tl_stubs.m -framework Foundation -o /tmp/workshop-ci/driver
+          /tmp/workshop-ci/driver /tmp/workshop-ci/guest
+          xcrun swiftc ios/Henge/WorkshopArchive.swift tests/WorkshopArchiveTest.swift -o /tmp/workshop-ci/archive-test
+          /tmp/workshop-ci/archive-test /tmp/workshop-ci
+          unzip -t /tmp/workshop-ci/Sample.ipa
+
       - name: Install build tools
         run: |
           set -euxo pipefail
-          brew install xcodegen meson ninja pkg-config
+          for tool in xcodegen meson ninja pkg-config cmake; do command -v "$tool" >/dev/null || brew install "$tool"; done
+          mkdir -p "$HOME/Desktop"
           # Runner images ship rustup; add the iOS target if it's missing.
           rustup target add aarch64-apple-ios || {
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
@@ -89,6 +139,13 @@ jobs:
         working-directory: Henge
         run: zsh ios/scripts/fetch_deps.sh
 
+      - name: Rebuild patched StikJIT
+        working-directory: Henge
+        run: |
+          bash ci/build-stikjit.sh "$GITHUB_WORKSPACE/StikJIT"
+          rm -rf ios/deps/StikJIT.xcframework
+          ditto "$GITHUB_WORKSPACE/StikJIT/StikJIT.xcframework" ios/deps/StikJIT.xcframework
+
       - name: Build the restore stack (libirecovery, usbmuxd, idevicerestore)
         working-directory: Henge
         run: zsh tools/build_ios_restore.sh
@@ -99,7 +156,9 @@ jobs:
 
       - name: Package Henge.ipa
         working-directory: Henge
-        run: zsh ios/scripts/package_ipa.sh
+        run: |
+          zsh ios/scripts/package_ipa.sh
+          unzip -l "$HOME/Desktop/Henge.ipa" | grep -F 'Payload/Henge.app/workshop.py'
 
       - name: Upload Henge.ipa
         uses: actions/upload-artifact@v4
@@ -118,3 +177,11 @@ jobs:
           name: Henge-tipa-${{ github.sha }}
           path: /Users/runner/Desktop/Henge.tipa
           if-no-files-found: error
+
+      - name: Upload Xcode failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcode-build-diagnostics-${{ github.run_id }}
+          path: Henge/ios/build/DerivedData.buildlog
+          if-no-files-found: ignore

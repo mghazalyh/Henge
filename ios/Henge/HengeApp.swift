@@ -36,13 +36,13 @@ struct HengeApp: App {
 }
 
 struct RootView: View {
-    enum Tab: Hashable { case macs, install, settings }
+    enum Tab: Hashable { case macs, install, workshop, settings }
 
     @ObservedObject private var machines = Machines.shared
     @ObservedObject private var jit = JITCoordinator.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var running: VirtualMac?
-    @State private var tab = Tab.macs
+    @State private var tab = Tab.workshop
     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
 
     var body: some View {
@@ -54,6 +54,9 @@ struct RootView: View {
                 InstallView()
                     .tabItem { Label("Install", systemImage: "arrow.down.circle") }
                     .tag(Tab.install)
+                NavigationStack { StandaloneWorkshopView() }
+                    .tabItem { Label("Workshop", systemImage: "hammer") }
+                    .tag(Tab.workshop)
                 SettingsView()
                     .tabItem { Label("Settings", systemImage: "gearshape") }
                     .tag(Tab.settings)

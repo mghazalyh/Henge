@@ -34,6 +34,8 @@ int henge_tl_run(const char *path, const char *out_path, char *err, size_t errle
 /* A Mac app ran in this launch: no Mac can start, and no other program run, until Henge is opened again. */
 int henge_tl_used(void);
 int henge_tl_ran_program(void);
+/* Sequential imported CLI tools, with separate namespaces and bounded JIT storage. */
+int henge_workshop_run(const char *path, char *const argv[], char *const envp[], const char *out_path, char *err, size_t errlen);
 
 /* ---- Mac apps with windows (experimental; henge-tl-app.m): an AppKit app runs on the main thread against Henge's
    AppKit, one per launch, and no Mac can start after it. ---- */
