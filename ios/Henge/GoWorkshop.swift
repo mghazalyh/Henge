@@ -158,7 +158,7 @@ private final class GoWorkshopModel: ObservableObject {
             let folder = "GoSmoke-" + UUID().uuidString
             let root = TerminalSession.projects.appendingPathComponent(folder)
             var evidence: [String] = []
-            func record(_ line: String) {
+            @MainActor func record(_ line: String) {
                 evidence.append(line)
                 append(line, key: credential)
             }

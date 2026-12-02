@@ -16,6 +16,7 @@ cd "$IOS"
 xcodegen generate >/dev/null
 DD="$IOS/build/DerivedData"
 mkdir -p "$IOS/build"
+if [ "${HENGE_REUSE_BUILD:-0}" != 1 ]; then
 xcodebuild -project Henge.xcodeproj -scheme Henge -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
     -derivedDataPath "$DD" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > "$DD.buildlog" 2>&1 || {
     # Never package what an older build left behind.
@@ -29,6 +30,7 @@ xcodebuild -project Henge.xcodeproj -scheme Henge -configuration Release -sdk ip
     echo "==> the build failed; nothing packaged" >&2
     exit 1
 }
+fi
 grep -E "BUILD" "$DD.buildlog" || true
 APP="$DD/Build/Products/Release-iphoneos/Henge.app"
 rc=0
@@ -56,6 +58,25 @@ rm -f "$SAPP/AVPBooter.vmapple2.bin"
 if [ -n "$(find "$STAGE" -iname 'AVPBooter*' -o -iname 'AVPSEPBooter*')" ]; then
   echo "Apple's boot ROM is in the app: not packaging." >&2
   exit 1
+fi
+# Produce a genuinely unsigned transport bundle for the separate signing machine.
+if [ "${HENGE_UNSIGNED_TRANSPORT:-0}" = 1 ]; then
+    [ "$TROLLSTORE" = false ] || exit 1
+    /usr/bin/python3 - "$SAPP" <<'PY'
+import pathlib, plistlib, sys, subprocess, os
+app = pathlib.Path(sys.argv[1])
+for bundle, expected in [(app,"com.henge.app"),(app/"PlugIns/HengeJITHelper.appex","com.henge.app.JITHelper")]:
+    info = plistlib.loads((bundle/"Info.plist").read_bytes())
+    if info["CFBundleIdentifier"] != expected: raise SystemExit("Wrong bundle ID: "+info["CFBundleIdentifier"])
+    binary = bundle/info["CFBundleExecutable"]
+    if not os.access(binary,os.X_OK): raise SystemExit("Not executable: "+str(binary))
+    subprocess.run(["xcrun","lipo","-verify_arch","arm64",str(binary)],check=True)
+    print("VERIFIED",expected, binary.name)
+PY
+    ( cd "$STAGE" && zip -qry "$STAGE/package.tmp" Payload )
+    mv "$STAGE/package.tmp" "$OUT"
+    shasum -a 256 "$OUT"
+    exit 0
 fi
 sign() { codesign --force --sign - --timestamp=none "$@"; }
 for fw in "$SAPP"/Frameworks/*.framework; do [ -d "$fw" ] && sign "$fw"; done

@@ -158,9 +158,29 @@ jobs:
           path: /Users/runner/Desktop/Henge.ipa
           if-no-files-found: error
 
+      - name: Package unsigned device artifact for local signing
+        working-directory: Henge
+        run: |
+          set -euo pipefail
+          HENGE_REUSE_BUILD=1 HENGE_UNSIGNED_TRANSPORT=1 HENGE_IPA_OUT="$HOME/Desktop/Foundry-unsigned.ipa" zsh ios/scripts/package_ipa.sh
+          cd "$HOME/Desktop"
+          unzip -t Foundry-unsigned.ipa
+          shasum -a 256 Foundry-unsigned.ipa > Foundry-unsigned.ipa.sha256
+          printf '%s\n' "$GITHUB_SHA" > Foundry-unsigned.commit
+      - name: Upload unsigned signing transport
+        uses: actions/upload-artifact@v4
+        with:
+          name: Foundry-unsigned-${{ github.sha }}
+          path: |
+            /Users/runner/Desktop/Foundry-unsigned.ipa
+            /Users/runner/Desktop/Foundry-unsigned.ipa.sha256
+            /Users/runner/Desktop/Foundry-unsigned.commit
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Package Henge.tipa
         working-directory: Henge
-        run: zsh ios/scripts/package_ipa.sh --trollstore
+        run: HENGE_REUSE_BUILD=1 zsh ios/scripts/package_ipa.sh --trollstore
 
       - name: Upload Henge.tipa
         uses: actions/upload-artifact@v4

@@ -75,7 +75,7 @@ enum GoAPI {
 extension GoAPI {
     // A live two-round exchange using a real, locally generated challenge result.
     // Same request builder, billing validation and message format as the coding agent.
-    static func liveProbe(key: String, execute: (String) async throws -> String) async throws -> String {
+    @MainActor static func liveProbe(key: String, execute: @MainActor (String) async throws -> String) async throws -> String {
         let session = UUID().uuidString
         let challenge = UUID().uuidString
         let schema = schema(name: "verify_local", description: "Run the local verification and return its result.", inputs: [("challenge", "string", "Exact challenge from the user")], required: ["challenge"])
