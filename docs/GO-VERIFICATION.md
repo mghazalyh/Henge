@@ -1,6 +1,6 @@
 # Verification beyond IPA packaging
 
-The verify-foundry workflow runs the original translation/JIT glue and exception tests on ARM64 macOS. These are genuine runtime tests but are NOT physical iOS tests.
+The verify-foundry workflow runs the original translation/JIT glue and exception tests on ARM64 macOS. A separate compiler-host job uses the same upstream project harness, copies the installed Xcode compiler/linker into a temporary toolchain, then compiles and executes a fixed C regression fixture through the translation bridge. It checks the actual command results and emitted iOS binary. No toolchain or SDK is uploaded. These are genuine runtime tests but are NOT physical iOS tests.
 
 The live-go job compiles the same GoAPI.swift used by the iPhone and runs two real requests. Set the repository Actions secret OPENCODE_GO_API_KEY (never commit it); disable paid extra usage in OpenCode Console before testing. The job explicitly fails if no key is present. It checks exact model, Go billing, zero additional cost, actual function-call arguments, and a randomly generated local file result returned in the next message.
 

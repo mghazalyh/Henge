@@ -7,6 +7,8 @@ on:
       - 'ios/Henge/GoAPI.swift'
       - 'ios/Henge/GoWorkshop.swift'
       - 'tests/GoLiveTest.swift'
+      - 'tests/test_project.swift'
+      - 'tests/verify-host-compiler.sh'
       - '.github/workflows/verify-foundry.yml'
 permissions:
   contents: read
@@ -22,6 +24,13 @@ jobs:
           test "$(uname -m)" = arm64
           make test-tl-glue
           make test-tl-throw
+  compiler-host:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and execute fixed C fixture through Foundry's real translation bridge
+        run: bash tests/verify-host-compiler.sh
   live-go:
     runs-on: xcode-27
     timeout-minutes: 15
