@@ -165,7 +165,7 @@ def verify_bundle(bundle, selected):
         raise ValueError("Embedded profile mismatch: "+str(bundle))
     with tempfile.TemporaryDirectory() as temp:
         prefix = str(pl.Path(temp)/"cert")
-        cmd("/usr/bin/codesign","-d","--extract-certificates",prefix,str(bundle))
+        cmd("/usr/bin/codesign","-d","--extract-certificates="+prefix,str(bundle))
         if digest(pl.Path(prefix+"0"),"sha1").upper()!=cert: raise ValueError("Signed certificate mismatch")
     details = subprocess.run(["/usr/bin/codesign","-dv",str(bundle)],capture_output=True,check=True,timeout=30)
     identifier = plistlib.loads((bundle/"Info.plist").read_bytes())["CFBundleIdentifier"]
