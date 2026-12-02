@@ -13,12 +13,14 @@
 
 name: Build Henge IPA
 
-# Manual only (Actions tab > Build Henge IPA > Run workflow): pushes to main don't build an IPA.
+# Build on pushes to the workshop branch or main, or run manually from Actions.
 on:
   workflow_dispatch: {}
   push:
     branches: [main, foundry-workshop]
-
+  pull_request:
+    branches: [main]
+  
 
 env:
   HUSK: ${{ github.workspace }}/Husk
@@ -119,7 +121,7 @@ jobs:
         working-directory: Henge
         run: |
           zsh ios/scripts/package_ipa.sh
-          unzip -l "$HOME/Desktop/Henge.ipa" | grep 'Payload/Henge.app/workshop.py'
+          unzip -l "$HOME/Desktop/Henge.ipa" | grep -F 'Payload/Henge.app/workshop.py'
 
       - name: Upload Henge.ipa
         uses: actions/upload-artifact@v4
