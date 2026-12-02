@@ -127,7 +127,7 @@ def bundle_info(bundle, expected):
     if info["CFBundleIdentifier"] != expected: raise ValueError("Unexpected bundle ID: "+str(info))
     exe = bundle/info["CFBundleExecutable"]
     if not exe.is_file() or not os.access(exe,os.X_OK): raise ValueError("Missing executable: "+str(exe))
-    cmd("/usr/bin/xcrun","lipo","-verify_arch","arm64",str(exe))
+    cmd("/usr/bin/xcrun","lipo",str(exe),"-verify_arch","arm64")
     platform = cmd("/usr/bin/xcrun","vtool","-show-build",str(exe)).decode()
     if not re.search(r"^\s*platform\s+(IOS|2)\s*$",platform,re.MULTILINE):
         raise ValueError("Not an iOS device binary: "+str(exe))

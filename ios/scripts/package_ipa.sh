@@ -70,7 +70,7 @@ for bundle, expected in [(app,"com.henge.app"),(app/"PlugIns/HengeJITHelper.appe
     if info["CFBundleIdentifier"] != expected: raise SystemExit("Wrong bundle ID: "+info["CFBundleIdentifier"])
     binary = bundle/info["CFBundleExecutable"]
     if not os.access(binary,os.X_OK): raise SystemExit("Not executable: "+str(binary))
-    subprocess.run(["xcrun","lipo","-verify_arch","arm64",str(binary)],check=True)
+    subprocess.run(["xcrun","lipo",str(binary),"-verify_arch","arm64"],check=True)
     print("VERIFIED",expected, binary.name)
 PY
     ( cd "$STAGE" && zip -qry "$STAGE/package.tmp" Payload )
