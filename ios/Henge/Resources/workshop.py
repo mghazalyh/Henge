@@ -81,16 +81,23 @@ class Agent:
     def __init__(self, key, root, output, report):
         self.key, self.root, self.output, self.report = key, root, output, report
         self.artifact = None
+        self.session = str(uuid.uuid4())
 
     def invoke(self, messages):
         body = json.dumps({"model": MODEL, "messages": messages, "tools": TOOLS,
                            "stream": False, "max_tokens": 8192}).encode()
         req = urllib.request.Request(API, data=body, headers={
-            "Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
+            "Authorization": "Bearer " + self.key, "Content-Type": "application/json",
+            "User-Agent": "HengeWorkshop/1.0", "x-opencode-session": self.session})
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(req, timeout=300) as response:
-                    return json.load(response)["choices"][0]["message"]
+                    payload = json.load(response)
+                    usage = payload.get("usage") or {}
+                    billing = usage.get("opencode") or {}
+                    if billing.get("billing_source") != "go" or usage.get("cost") != 0:
+                        raise RuntimeError("Stopped: response did not confirm Go subscription billing at zero additional cost.")
+                    return payload["choices"][0]["message"]
             except urllib.error.HTTPError as e:
                 if e.code not in (429, 500, 502, 503, 504) or attempt == 2:
                     raise RuntimeError("OpenCode Go HTTP " + str(e.code)) from None
