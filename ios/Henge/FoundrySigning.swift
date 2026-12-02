@@ -140,15 +140,6 @@ struct FoundrySigningView: View {
         importKind = kind
         importing = true
     }
-    private var importTypes: [UTType] {
-        let ext: String
-        switch importKind {
-        case .ipa: ext = "ipa"
-        case .certificate: ext = "p12"
-        case .profile: ext = "mobileprovision"
-        }
-        return [UTType(filenameExtension: ext) ?? .data, .data]
-    }
     var body: some View {
         Form {
             Section("Input") {
@@ -205,7 +196,7 @@ struct FoundrySigningView: View {
             }
         }
         .navigationTitle("Sign & Install")
-        .fileImporter(isPresented: $importing, allowedContentTypes: importTypes) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
             do {
                 let url = try result.get()
                 let accessing = url.startAccessingSecurityScopedResource()
@@ -219,6 +210,18 @@ struct FoundrySigningView: View {
                     try FileManager.default.copyItem(at: url, to: dest)
                     ipa = dest; output = nil
                 case .certificate, .profile:
+                    let ext = url.pathExtension.lowercased()
+                    switch importKind {
+                    case .certificate:
+                        guard ["p12", "pfx"].contains(ext) else {
+                            throw SigningFailure("Select a .p12 or .pfx signing certificate.")
+                        }
+                    case .profile:
+                        guard ext == "mobileprovision" else {
+                            throw SigningFailure("Select a .mobileprovision file.")
+                        }
+                    case .ipa: break
+                    }
                     let maxSize = 4 * 1024 * 1024
                     guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maxSize else {
                         throw SigningFailure("Credential file exceeds the import limit.")
@@ -226,7 +229,9 @@ struct FoundrySigningView: View {
                     let data = try Data(contentsOf: url)
                     guard !data.isEmpty, data.count <= maxSize else { throw SigningFailure("Invalid credential file size.") }
                     switch importKind {
-                    case .certificate: p12 = data; output = nil
+                    case .certificate:
+                        p12 = data; output = nil
+                        notice = "Certificate file loaded: \(url.lastPathComponent)."
                     case .profile:
                         let parsed = try RorkSigner.decodeProvisioningProfile(data)
                         profile = data; output = nil
