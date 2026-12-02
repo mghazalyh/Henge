@@ -191,3 +191,52 @@ jobs:
           name: xcode-build-diagnostics-${{ github.run_id }}
           path: Henge/ios/build/DerivedData.buildlog
           if-no-files-found: ignore
+
+  notify-bark:
+    name: Notify Bark of build result
+    needs: build
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Send build completion notification
+        env:
+          BARK_BASE_URL: ${{ secrets.BARK_BASE_URL }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          BUILD_SHA: ${{ github.sha }}
+          BUILD_BRANCH: ${{ github.ref_name }}
+          BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.parse
+          import urllib.request
+          import urllib.error
+
+          base = os.environ.get("BARK_BASE_URL", "").rstrip("/")
+          if not base:
+              sys.exit("::error::BARK_BASE_URL secret is missing")
+          result = os.environ["BUILD_RESULT"]
+          title = f"Foundry build: {result.upper()}"
+          body = f"{os.environ['BUILD_BRANCH']} · {os.environ['BUILD_SHA'][:12]} · {result}"
+          query = urllib.parse.urlencode({
+              "group": "example",
+              "ttl": "600",
+              "url": os.environ["BUILD_URL"],
+          })
+          url = base + "/" + urllib.parse.quote(title, safe="") + "/" + urllib.parse.quote(body, safe="") + "?" + query
+          try:
+              with urllib.request.urlopen(url, timeout=15) as response:
+                  status = response.status
+                  payload = json.loads(response.read(65536))
+              if status != 200 or payload.get("code") != 200:
+                  sys.exit("::error::Bark did not acknowledge the notification")
+              print("Bark acknowledged notification: HTTP 200, code 200")
+          except urllib.error.HTTPError as error:
+              sys.exit(f"::error::Bark HTTP status {error.code}")
+          except (urllib.error.URLError, TimeoutError, ValueError, OSError) as error:
+              sys.exit(f"::error::Bark delivery failed ({type(error).__name__})")
+          PY
