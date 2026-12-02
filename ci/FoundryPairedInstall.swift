@@ -95,6 +95,9 @@ extension StikJIT {
         guard installed == nil || allowUpdate else {
             throw installError("An app already uses this identifier. Foundry will not replace an app it did not previously install.")
         }
+        guard installed != version else {
+            throw installError("Choose a new build version for an update so installation can be independently verified.")
+        }
 
         var afc: OpaquePointer?
         try IdeviceFFI.check("Cannot open paired file transfer service") {
