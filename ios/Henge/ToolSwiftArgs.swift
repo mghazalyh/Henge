@@ -2,7 +2,7 @@
 // libswiftCore reads the app's own argv, so tl_tool.h sends the tool's
 // CommandLine.arguments getter here with the tool's own argc/argv.
 @_cdecl("henge_tool_swift_args")
-func hengeToolSwiftArgs(_ argc: Int32, _ argv: UnsafePointer<UnsafePointer<CChar>?>?) -> UnsafeMutableRawPointer {
+public func hengeToolSwiftArgs(_ argc: Int32, _ argv: UnsafePointer<UnsafePointer<CChar>?>?) -> UnsafeMutableRawPointer {
     var a: [String] = []
     if let argv = argv {
         for i in 0..<Int(max(argc, 0)) { if let s = argv[i] { a.append(String(cString: s)) } }
