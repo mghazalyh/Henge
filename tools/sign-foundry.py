@@ -214,6 +214,8 @@ def main():
     parser.add_argument("--profile-dir",action="append",required=True)
     parser.add_argument("--device-udid",required=True)
     parser.add_argument("--preflight",action="store_true")
+    parser.add_argument("--publish-only",action="store_true",help="Revalidate an already signed release and retry OTA without signing again")
+    parser.add_argument("--run-id",type=int)
     parser.add_argument("--ipa",type=pl.Path)
     parser.add_argument("--sha256")
     parser.add_argument("--commit")
@@ -226,6 +228,24 @@ def main():
     selected=choose(list(read_profiles(args.profile_dir)),identities,args.device_udid)
     print("PROVISIONING_AUTHORIZED",json.dumps([{"profile":s[1]["UUID"],"certificate":s[2],"target":s[5]["application-identifier"]} for s in selected]))
     if args.preflight:return
+    if args.publish_only:
+        if not all((args.ipa,args.sha256,args.commit,args.publish_dir,args.https_base,args.lan_base)):
+            parser.error("publish-only requires signed IPA, checksum, commit and publication endpoints")
+        if digest(args.ipa)!=args.sha256.lower():raise ValueError("Signed IPA checksum mismatch")
+        checked_zip(args.ipa)
+        with tempfile.TemporaryDirectory() as t:
+            cmd("/usr/bin/ditto","-x","-k",str(args.ipa),t)
+            app=pl.Path(t)/"Payload/Henge.app"
+            helper=targets(app)
+            info=bundle_info(app,APP)
+            if info.get("HengeBuildCommit")!=args.commit[:12]:raise ValueError("Source commit mismatch")
+            cmd("/usr/bin/codesign","--verify","--deep","--strict","--verbose=4",str(app))
+            evidence=[verify_bundle(app,selected[0]),verify_bundle(helper,selected[1])]
+        report={"commit":args.commit,"run_id":args.run_id,"sha256":digest(args.ipa),"size":args.ipa.stat().st_size,
+                "signed_targets":evidence,"archive_crc":"pass","reextracted_signature":"pass",
+                "physical_installation":"not tested","jit_policy":"iOS 26 debugger attach; dynamic-codesigning not requested"}
+        publish(args.ipa,info,report,args.publish_dir,args.https_base,args.lan_base)
+        return
     if not all((args.ipa,args.sha256,args.commit,args.output_dir)):
         parser.error("signing requires --ipa --sha256 --commit --output-dir")
     if not re.fullmatch(r"[0-9a-f]{40}",args.commit): parser.error("full lowercase source commit required")
@@ -263,10 +283,12 @@ def main():
         final=args.output_dir/("Foundry-"+args.commit+"-"+str(info["CFBundleVersion"])+".ipa")
         if final.exists():raise FileExistsError(str(final))
         os.link(packed,final)
-    report={"commit":args.commit,"unsigned_sha256":args.sha256,"sha256":digest(final),
+    report={"commit":args.commit,"run_id":args.run_id,"unsigned_sha256":args.sha256,"sha256":digest(final),
             "size":final.stat().st_size,"signed_targets":evidence,"archive_crc":"pass",
             "reextracted_signature":"pass","physical_installation":"not tested",
             "jit_policy":"iOS 26 debugger attach; dynamic-codesigning not requested"}
+    with pl.Path(str(final)+".sha256").open("x") as out:out.write(report["sha256"]+"  "+final.name+"\n")
+    with pl.Path(str(final)+".verification.json").open("x") as out:json.dump(report,out,indent=2)
     print(json.dumps(report,indent=2))
     if args.publish_dir:
         if not args.https_base or not args.lan_base:parser.error("publication requires HTTPS and LAN bases")

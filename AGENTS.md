@@ -16,3 +16,5 @@ Run on macOS using the standard Python 3, security, codesign and ditto commands,
     python3 tools/sign-foundry.py --profile-dir ~/Desktop/certs --profile-dir "$HOME/Library/MobileDevice/Provisioning Profiles" --device-udid "$DEVICE_UDID" --preflight
 
 If both targets are authorized, download the exact hosted unsigned artifact and verify the checksum. Run the same command without --preflight, adding --ipa, --sha256, --commit (full SHA), and --output-dir. For publication add --publish-dir, --https-base and --lan-base pointing to an already configured dedicated Foundry endpoint. The script refuses mismatched profile identifiers and does not provision or create paid infrastructure. No build tools are invoked. The user must manually install via the returned Safari URL.
+
+If publication fails after a signed release was created, use --publish-only with the already signed IPA and its signed SHA256. The script rechecks the current authorization, embedded profiles and signatures before publishing; no recompilation or repeat signing is necessary. Pass --run-id to preserve hosted build provenance in the report.
