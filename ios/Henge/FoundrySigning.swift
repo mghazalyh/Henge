@@ -62,9 +62,9 @@ struct FoundrySignedArtifact: Sendable {
 
 private enum FoundrySigner {
     static func sign(input: URL, credentials: SigningCredentials, bundleID: String,
-                     title: String, version: String) throws -> FoundrySignedArtifact {
+                     title: String, version: String, sharedProfileExperiment: Bool) throws -> FoundrySignedArtifact {
         guard bundleID.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$"#, options: .regularExpression) != nil,
-              bundleID != Bundle.main.bundleIdentifier,
+              bundleID != "com.henge.app", bundleID != Bundle.main.bundleIdentifier,
               !bundleID.hasPrefix("com.henge.app.") else {
             throw SigningFailure("Enter a valid application identifier other than Foundry's own identifier.")
         }
@@ -74,28 +74,31 @@ private enum FoundrySigner {
         }
         let profile = try RorkSigner.decodeProvisioningProfile(credentials.profile)
         guard let expiry = profile.expirationDate, expiry > Date(),
-              let allowed = profile.authorizedBundleIdentifier else {
+              profile.authorizedBundleIdentifier != nil else {
             throw SigningFailure("The provisioning profile is expired or has no application identifier.")
         }
-        let matches = allowed == "*" ||
-            (allowed.hasSuffix(".*") && bundleID.hasPrefix(String(allowed.dropLast()))) ||
-            allowed == bundleID
-        guard matches else { throw SigningFailure("The provisioning profile does not authorize this bundle identifier.") }
-        _ = try RorkSigner.validatedTeamIdentifier(provisioningProfileData: credentials.profile,
-                                                    credentialData: credentials.p12,
-                                                    password: credentials.password)
-        let identity = try SigningIdentity(pkcs12Data: credentials.p12, password: credentials.password)
+        let matches = profile.supportsBundleIdentifier(bundleID)
+        guard matches || sharedProfileExperiment else {
+            throw SigningFailure("The profile does not authorize this bundle identifier. The explicit shared-profile experiment is separate from normal signing.")
+        }
+        let identity = try SigningIdentity(provisioningProfileData: credentials.profile,
+            credentialData: credentials.p12, password: credentials.password)
+        guard identity.certificateExpirationDate > Date() else {
+            throw SigningFailure("The signing certificate has expired.")
+        }
         let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Shared", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let output = folder.appendingPathComponent("Signed-\(UUID().uuidString).ipa")
         var success = false
         defer { if !success { try? FileManager.default.removeItem(at: output) } }
+        var options = AppSigningOptions(bundleIdentifier: bundleID,
+            rootProvisioningProfile: credentials.profile,
+            entitlementsResourceName: "Entitlements.plist",
+            displayName: title, bundleVersion: version)
+        options.foundrySharedProfileExperiment = !matches && sharedProfileExperiment
         let report = try RorkSigner.signIPA(at: input, outputURL: output, identity: identity,
-            options: AppSigningOptions(bundleIdentifier: bundleID,
-                rootProvisioningProfile: credentials.profile,
-                entitlementsResourceName: "Entitlements.plist",
-                displayName: title, bundleVersion: version))
+            options: options)
         guard !report.signedCodePaths.isEmpty,
               report.embeddedProvisioningProfilePaths.contains(report.appBundlePath + "/embedded.mobileprovision"),
               let size = try output.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
@@ -117,6 +120,7 @@ struct FoundrySigningView: View {
     @State private var title = ""
     @State private var version = "1.0"
     @State private var saveIdentity = false
+    @State private var sharedProfileExperiment = false
     @State private var busy = false
     @State private var notice = ""
     @State private var output: FoundrySignedArtifact?
@@ -150,13 +154,18 @@ struct FoundrySigningView: View {
             Section("Input") {
                 Text(ipa?.lastPathComponent ?? "No IPA selected")
                 Button("Choose IPA") { choose(.ipa) }
-                TextField("Authorized bundle identifier", text: $bundleID)
+                TextField("Application bundle identifier", text: $bundleID)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Display name", text: $title)
                 TextField("Version", text: $version)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Text("Use a unique identifier authorized by your profile. Reusing an installed app's identifier may replace that app.")
+                Text("Use a unique identifier. Never reuse the identifier of an unrelated installed app.")
                     .font(.caption)
+                Toggle("Experimental shared-profile signing", isOn: $sharedProfileExperiment)
+                if sharedProfileExperiment {
+                    Text("Standalone apps only. Retains the original app bundle identifier and the existing profile's application-identifier entitlement. The profile does not authorize the different bundle ID; iOS may refuse installation. No profile or certificate is changed.")
+                        .font(.caption)
+                }
             }.disabled(busy || installingPaired)
             Section("Local signing identity") {
                 Button(p12 == nil ? "Import signing P12" : "Replace signing P12") { choose(.certificate) }
@@ -221,7 +230,7 @@ struct FoundrySigningView: View {
                     case .profile:
                         let parsed = try RorkSigner.decodeProvisioningProfile(data)
                         profile = data; output = nil
-                        if let allowed = parsed.authorizedBundleIdentifier, !allowed.contains("*") { bundleID = allowed }
+                        notice = "Profile loaded: \(parsed.authorizedBundleIdentifier ?? "unknown identifier"). Application identifier unchanged."
                     case .ipa: break
                     }
                 }
@@ -230,7 +239,11 @@ struct FoundrySigningView: View {
         .confirmationDialog("Sign this application?", isPresented: $showConfirm, titleVisibility: .visible) {
             Button("Sign \(bundleID)") { sign() }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Only sign code you own or trust. The original unsigned IPA will be preserved.") }
+        } message: {
+            Text(sharedProfileExperiment
+                ? "Experimental signing: the app's bundle identifier may differ from the profile's application identifier. iOS may reject it. Only sign code you own or trust. The original IPA and profile will be preserved."
+                : "Only sign code you own or trust. The original unsigned IPA will be preserved.")
+        }
         .confirmationDialog("Install this signed app?", isPresented: $showInstallConfirm, titleVisibility: .visible) {
             Button("Install") { installPaired() }
             Button("Cancel", role: .cancel) {}
@@ -243,7 +256,7 @@ struct FoundrySigningView: View {
                     if let stored = try SigningVault.load() {
                         p12 = stored.p12; profile = stored.profile; password = stored.password; saveIdentity = true
                         let parsed = try RorkSigner.decodeProvisioningProfile(stored.profile)
-                        if let allowed = parsed.authorizedBundleIdentifier, !allowed.contains("*") { bundleID = allowed }
+                        notice = "Profile loaded: \(parsed.authorizedBundleIdentifier ?? "unknown identifier"). Application identifier unchanged."
                     }
                 } catch { notice = "Unable to load saved identity. Import it again." }
             }
@@ -282,12 +295,13 @@ struct FoundrySigningView: View {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let ver = version.trimmingCharacters(in: .whitespacesAndNewlines)
         let remember = saveIdentity
+        let experiment = sharedProfileExperiment
         busy = true; output = nil; notice = "Signing locally…"
         Task {
             defer { busy = false }
             do {
                 let signed = try await Task.detached(priority: .userInitiated) {
-                    try FoundrySigner.sign(input: ipa, credentials: credentials, bundleID: id, title: name, version: ver)
+                    try FoundrySigner.sign(input: ipa, credentials: credentials, bundleID: id, title: name, version: ver, sharedProfileExperiment: experiment)
                 }.value
                 output = signed
                 notice = "Signing completed. iOS installation has not been verified."

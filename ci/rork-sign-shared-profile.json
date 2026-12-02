@@ -1,0 +1,58 @@
+[
+  {
+    "path": "Sources/RorkSign/Bundle/AppBundleSigner.swift",
+    "sha": "25b55a8ee6f514c9387ce2d0e7a3663f394a39e4",
+    "patches": [
+      [
+        "    public var bundleIdentifier: String\n",
+        "    public var bundleIdentifier: String\n\n    /// Foundry-only, explicit experiment for a standalone app with a fixed profile.\n    /// Does not establish installation authorization; strict mode is the default.\n    public var foundrySharedProfileExperiment = false\n"
+      ],
+      [
+        "        lhs.bundleIdentifier == rhs.bundleIdentifier\n",
+        "        lhs.bundleIdentifier == rhs.bundleIdentifier\n            && lhs.foundrySharedProfileExperiment == rhs.foundrySharedProfileExperiment\n"
+      ],
+      [
+        "        let profiles = try provisioningAssets(options: options, identity: nil)\n",
+        "        guard !options.foundrySharedProfileExperiment else {\n            throw RorkSignError.invalidSigningIdentity(\"Shared-profile experiment requires a profile-authorized CMS signing identity.\")\n        }\n        let profiles = try provisioningAssets(options: options, identity: nil)\n"
+      ],
+      [
+        "        let effectiveIdentity = try profiles.signingIdentity(for: identity)\n        let bundleSigningOptions = try prepareBundleSigningOptions(\n            bundleURL: bundleURL,\n            options: options,\n            profiles: profiles\n        )\n        return try BundleSigner.signWithIdentity(\n            bundleURL: bundleURL,\n            identity: effectiveIdentity,\n            options: bundleSigningOptions\n        )",
+        "        let effectiveIdentity = try profiles.signingIdentity(for: identity)\n        var sharedProfileEntitlements: String?\n        if options.foundrySharedProfileExperiment {\n            guard let asset = profiles.rootAsset,\n                  options.embedProvisioningProfiles,\n                  options.watchProvisioningProfile == nil,\n                  options.provisioningProfilesByBundleIdentifier.isEmpty,\n                  options.appGroupIdentifiers.isEmpty,\n                  options.rootEntitlementsXML.isEmpty,\n                  options.additionalBundleFiles.isEmpty,\n                  options.dylibInjections.isEmpty,\n                  options.dylibLoadCommandsToRemove.isEmpty,\n                  !options.removeExtensions,\n                  options.extensionsToRemove.isEmpty,\n                  !options.removeWatchApps,\n                  asset.profile.containsDeveloperCertificate(for: effectiveIdentity),\n                  effectiveIdentity.certificateExpirationDate > Date() else {\n                throw RorkSignError.invalidProvisioningProfile(\"Shared-profile experiment requires an unmodified root profile, a valid matching certificate, and no entitlement or nested-code overrides.\")\n            }\n            sharedProfileEntitlements = try FoundrySharedProfilePolicy.entitlements(\n                profile: asset.profile, bundleIdentifier: options.bundleIdentifier)\n        }\n        let bundleSigningOptions = try prepareBundleSigningOptions(\n            bundleURL: bundleURL,\n            options: options,\n            profiles: profiles,\n            sharedProfileEntitlements: sharedProfileEntitlements\n        )\n        return try BundleSigner.signWithIdentity(\n            bundleURL: bundleURL,\n            identity: effectiveIdentity,\n            options: bundleSigningOptions,\n            foundrySharedProfileRootIdentifier: sharedProfileEntitlements == nil ? nil : options.bundleIdentifier\n        )"
+      ],
+      [
+        "        profiles: AppProvisioningAssets\n    ) throws -> BundleSigningOptions {",
+        "        profiles: AppProvisioningAssets,\n        sharedProfileEntitlements: String? = nil\n    ) throws -> BundleSigningOptions {"
+      ],
+      [
+        "        for bundle in rewrittenBundles where bundle.isProvisionedBundle {\n            guard let asset = try profiles.asset(",
+        "        if sharedProfileEntitlements != nil,\n           rewrittenBundles.filter({ $0.isProvisionedBundle }).count != 1 {\n            throw RorkSignError.invalidBundle(\"Shared-profile experiment only supports a standalone root application.\")\n        }\n        for bundle in rewrittenBundles where bundle.isProvisionedBundle {\n            if let sharedProfileEntitlements, bundle.rewrittenIdentifier == replacementIdentifier,\n               let asset = profiles.rootAsset {\n                guard bundle.originalIdentifier == replacementIdentifier else {\n                    throw RorkSignError.invalidBundle(\"Shared-profile experiment must preserve the original application bundle identifier.\")\n                }\n                try FoundrySharedProfilePolicy.validateOriginalEntitlements(bundle.originalEntitlementsXML)\n                profilesByIdentifier[replacementIdentifier] = asset.data\n                entitlementsByIdentifier[replacementIdentifier] = sharedProfileEntitlements\n                continue\n            }\n            guard let asset = try profiles.asset("
+      ]
+    ]
+  },
+  {
+    "path": "Sources/RorkSign/Bundle/BundleSigner.swift",
+    "sha": "d900efa02206974e09b9afe6761abc6a9b99c068",
+    "patches": [
+      [
+        "        options: BundleSigningOptions\n    ) throws -> BundleSigningReport {\n        var context = try BundleSigningContext(\n            options: options,\n            profileValidationPolicy: .strictBundleIdentifier\n        )",
+        "        options: BundleSigningOptions,\n        foundrySharedProfileRootIdentifier: String? = nil\n    ) throws -> BundleSigningReport {\n        var context = try BundleSigningContext(\n            options: options,\n            profileValidationPolicy: .strictBundleIdentifier,\n            foundrySharedProfileRootIdentifier: foundrySharedProfileRootIdentifier\n        )"
+      ],
+      [
+        "        for nestedBundleURL in try BundleCodeScanner.nestedBundles(in: bundle.url) {",
+        "        if isRoot, let identifier = context.foundrySharedProfileRootIdentifier {\n            guard bundle.identifier == identifier,\n                  try BundleCodeScanner.nestedBundles(in: bundle.url).isEmpty,\n                  try BundleCodeScanner.standaloneCodeFiles(in: bundle).isEmpty else {\n                throw RorkSignError.invalidBundle(\"Shared-profile experiment refuses nested bundles and additional executables.\")\n            }\n        }\n        for nestedBundleURL in try BundleCodeScanner.nestedBundles(in: bundle.url) {"
+      ],
+      [
+        "        if let provisioningProfile = options.provisioningProfile(for: bundle, isRoot: isRoot) {\n            try signingMode.validateProvisioningProfile(\n                provisioningProfile,\n                bundleIdentifier: try bundle.requireIdentifier(),\n                requireBundleIdentifierMatch: context.profileValidationPolicy == .strictBundleIdentifier\n            )",
+        "        let experimentalRoot = isRoot && context.foundrySharedProfileRootIdentifier != nil\n        if experimentalRoot {\n            guard case .identity(let identity) = signingMode,\n                  let profileData = options.provisioningProfile(for: bundle, isRoot: true),\n                  options.embedProvisioningProfiles else {\n                throw RorkSignError.invalidProvisioningProfile(\"Missing identity or embedded profile in shared-profile experiment.\")\n            }\n            let profile = try RorkSigner.decodeProvisioningProfile(profileData)\n            let expected = try FoundrySharedProfilePolicy.entitlements(\n                profile: profile, bundleIdentifier: try bundle.requireIdentifier())\n            guard profile.containsDeveloperCertificate(for: identity),\n                  identity.certificateExpirationDate > Date(),\n                  try FoundrySharedProfilePolicy.equalEntitlements(bundleEntitlementsXML, expected) else {\n                throw RorkSignError.invalidProvisioningProfile(\"Shared-profile identity or signed entitlement validation failed.\")\n            }\n        }\n        if let provisioningProfile = options.provisioningProfile(for: bundle, isRoot: isRoot) {\n            try signingMode.validateProvisioningProfile(\n                provisioningProfile,\n                bundleIdentifier: try bundle.requireIdentifier(),\n                requireBundleIdentifierMatch: context.profileValidationPolicy == .strictBundleIdentifier && !experimentalRoot\n            )"
+      ],
+      [
+        "    var profileValidationPolicy: ProvisioningProfileValidationPolicy = .strictBundleIdentifier\n",
+        "    var profileValidationPolicy: ProvisioningProfileValidationPolicy = .strictBundleIdentifier\n    let foundrySharedProfileRootIdentifier: String?\n"
+      ],
+      [
+        "        codeDirectoryIdentifiers: CodeDirectoryIdentifiers = CodeDirectoryIdentifiers()\n    ) throws {\n        self.codeDirectoryHashingMode = options.codeDirectoryHashingMode\n        self.profileValidationPolicy = profileValidationPolicy",
+        "        codeDirectoryIdentifiers: CodeDirectoryIdentifiers = CodeDirectoryIdentifiers(),\n        foundrySharedProfileRootIdentifier: String? = nil\n    ) throws {\n        self.codeDirectoryHashingMode = options.codeDirectoryHashingMode\n        self.profileValidationPolicy = profileValidationPolicy\n        self.foundrySharedProfileRootIdentifier = foundrySharedProfileRootIdentifier"
+      ]
+    ]
+  }
+]

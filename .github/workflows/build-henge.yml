@@ -88,6 +88,21 @@ jobs:
           echo "::error::All installed Xcode 27 iPhoneOS SDKs failed Foundation header preflight"
           exit 1
 
+      - name: Check out pinned RorkSign
+        uses: actions/checkout@v4
+        with:
+          repository: rorkai/rork-sign
+          ref: ce7fc756aeb525bc507c2e91438730991b7f4531
+          path: Henge/ios/vendor/rork-sign
+          persist-credentials: false
+
+      - name: Apply and test explicit shared-profile experiment
+        working-directory: Henge
+        run: |
+          set -euxo pipefail
+          python3 ci/patch-rork-sign-shared-profile.py ios/vendor/rork-sign
+          xcrun swift test --package-path ios/vendor/rork-sign --filter FoundrySharedProfilePolicyTests
+
       - name: Test Go API adapter
         working-directory: Henge
         run: |

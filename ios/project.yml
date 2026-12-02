@@ -22,8 +22,7 @@ settings:
 
 packages:
   RorkSign:
-    url: https://github.com/rorkai/rork-sign.git
-    exactVersion: 0.6.5
+    path: vendor/rork-sign
 
 targets:
   Henge:
