@@ -9,6 +9,12 @@ on:
       - 'tests/GoLiveTest.swift'
       - 'tests/test_project.swift'
       - 'tests/verify-host-compiler.sh'
+      - 'ios/Henge/Native/henge-tl*'
+      - 'ios/Henge/DevMode.swift'
+      - 'ios/Henge/ToolSwiftArgs.swift'
+      - 'ios/Henge/ProjectTools.swift'
+      - 'tl/**'
+      - 'Makefile'
       - '.github/workflows/verify-foundry.yml'
 permissions:
   contents: read
