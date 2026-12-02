@@ -336,7 +336,13 @@ struct GoWorkshopView: View {
                         agent.start(text)
                     }.disabled(agent.busy || !ready || !installed || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if agent.busy { Button("Stop after current tool", role: .destructive) { agent.stopRequested = true } }
-                    if let ipa = agent.exported { ShareLink(item: ipa) { Label("Share unsigned IPA", systemImage: "square.and.arrow.up") } }
+                    if let ipa = agent.exported {
+                        ShareLink(item: ipa) { Label("Share unsigned IPA", systemImage: "square.and.arrow.up") }
+                        NavigationLink("Sign & Install") { FoundrySigningView(initialIPA: ipa) }
+                            .disabled(agent.busy)
+                    }
+                    NavigationLink("Signing workspace") { FoundrySigningView(initialIPA: nil) }
+                        .disabled(agent.busy)
                     if !agent.notice.isEmpty { Text(agent.notice).font(.caption) }
                 }
                 Section("Agent output") {

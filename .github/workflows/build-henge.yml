@@ -17,7 +17,7 @@ name: Build Foundry OpenCode Go IPA
 on:
   workflow_dispatch: {}
   push:
-    branches: [foundry-opencode]
+    branches: [foundry-opencode, foundry-native-signing]
   
 
 permissions:

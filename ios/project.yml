@@ -20,6 +20,11 @@ settings:
     GCC_OPTIMIZATION_LEVEL: "3"
     CLANG_C_LANGUAGE_STANDARD: c11
 
+packages:
+  RorkSign:
+    url: https://github.com/rorkai/rork-sign.git
+    exactVersion: 0.6.5
+
 targets:
   Henge:
     type: application
@@ -104,6 +109,8 @@ targets:
           - "-framework"
           - "UniformTypeIdentifiers"
     dependencies:
+      - package: RorkSign
+        product: RorkSign
       # Built-in StikJIT's debugger process. Embedded into PlugIns/.
       - target: HengeJITHelper
     preBuildScripts:
