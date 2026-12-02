@@ -1,0 +1,9 @@
+# Foundry OTA signing experiment
+
+This branch preserves the normal hosted application build branch. Use its successful ad-hoc IPA artifact. No build or compiler runs on the signing Mac. All private keys and profiles stay on the signing Mac; no secrets in GitHub.
+
+The normal profile selection remains strict. The explicit --shared-profile-experiment option reproduces the user's known-good Caroseekerell distinction between the bundle identifier and the profile's literal signed application-identifier. It does not edit a profile, add ungranted entitlements, rename either bundle, or claim installation authorization. In particular the extension can still be rejected because the main and extension may carry the same application-identifier entitlement. Keychain access isolation is not guaranteed under shared identifiers; avoid storing sensitive credentials until the device's behavior is understood.
+
+Use a development profile with get-task-allow and a matching installed certificate. Sign frameworks and extension before the main bundle. Verify actual CodeDirectory IDs, team, certificates, signed entitlements, embedded profiles, CRC and re-extracted signatures. Dynamic-codesigning is not requested because the profile does not grant it. On iOS 26 the intended JIT route is debugger attachment; physical operation is unproven.
+
+Run tools/sign-foundry.py --help for arguments. Provide --ipa, --sha256, --commit, --run-id, --device-udid, --profile-dir, --output-dir and (only for a deliberate shared-profile candidate) --shared-profile-experiment. Add --publish-dir, --https-base and --lan-base for a separately named OTA directory on an existing HTTPS endpoint. The signed IPA contains a device-bound provisioning profile: publish only to the intended installation endpoint. The script does not install, delete, or overwrite a device app. Physical installation is user-confirmed only.
