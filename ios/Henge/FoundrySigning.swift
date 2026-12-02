@@ -230,7 +230,7 @@ struct FoundrySigningView: View {
     @State private var output: FoundrySignedArtifact?
     @State private var pickerRequest: ImportRequest?
     @State private var activePicker: ImportRequest?
-    @State private var pickerCompleted = false
+    @State private var pickerLifecycle = FoundryPickerLifecycle()
     @State private var openInPlace = false
     @State private var traceStatus = ""
     @State private var traceAvailable = false
@@ -250,24 +250,24 @@ struct FoundrySigningView: View {
         traceStatus = saved ? message : message + " (local trace write failed; see system log)"
     }
     private func choose(_ kind: ImportKind) {
-        guard activePicker == nil else {
+        guard pickerLifecycle.canStart else {
             trace("presentation_rejected another_request_active")
             return
         }
         let request = ImportRequest(kind: kind, asCopy: !openInPlace)
+        guard pickerLifecycle.begin(request.id) else { return }
         activePicker = request
-        pickerCompleted = false
         notice = ""
         trace("\(request.tag) button_tapped copy=\(request.asCopy)")
         pickerRequest = request
     }
     private func finishImport(_ request: ImportRequest, urls: [URL]?) {
-        guard activePicker?.id == request.id, !pickerCompleted else {
+        guard pickerLifecycle.acceptCallback(request.id) else {
             trace("\(request.tag) stale_or_duplicate_callback")
             return
         }
-        pickerCompleted = true
-        defer { pickerRequest = nil }
+        trace("\(request.tag) callback_accepted after_dismiss=\(pickerLifecycle.dismissed)")
+        defer { if !pickerLifecycle.dismissed { pickerRequest = nil } }
         guard let urls else {
             notice = "File selection cancelled."
             trace("\(request.tag) cancelled")
@@ -428,7 +428,7 @@ struct FoundrySigningView: View {
             }
             Section("File picker diagnostics") {
                 Toggle("Alternate picker mode: open in place", isOn: $openInPlace)
-                    .disabled(activePicker != nil || busy || installingPaired)
+                    .disabled(!pickerLifecycle.canStart || busy || installingPaired)
                 Text("Default: import a copy. Use the alternate mode if a Files provider refuses selection. The trace stays on this device and excludes names, paths, passwords and file contents.")
                     .font(.caption)
                 if !traceStatus.isEmpty {
@@ -445,12 +445,14 @@ struct FoundrySigningView: View {
         }
         .navigationTitle("Sign & Install")
         .sheet(item: $pickerRequest, onDismiss: {
-            if let request = activePicker {
-                trace("\(request.tag) sheet_dismissed callback=\(pickerCompleted)")
-                if !pickerCompleted { notice = "Picker dismissed without a selection callback. See diagnostics." }
+            if let request = activePicker, pickerLifecycle.dismiss(request.id) {
+                trace("\(request.tag) sheet_dismissed callback=\(pickerLifecycle.completed)")
+                // UIKit may deliver the selection after SwiftUI's onDismiss.
+                // Keep the request valid until its callback or an explicit new request.
+                if !pickerLifecycle.completed {
+                    trace("\(request.tag) awaiting_delegate_after_dismiss")
+                }
             }
-            activePicker = nil
-            pickerCompleted = false
         }) { request in
             SigningDocumentPicker(request: request) { urls in
                 finishImport(request, urls: urls)

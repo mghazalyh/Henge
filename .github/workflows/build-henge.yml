@@ -111,6 +111,14 @@ jobs:
           xcrun swiftc ios/Henge/GoAPI.swift tests/GoAPITest.swift -o /tmp/foundry-go-ci/test
           /tmp/foundry-go-ci/test
 
+      - name: Test signing picker lifecycle
+        working-directory: Henge
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/foundry-picker-ci
+          xcrun swiftc ios/Henge/FoundryPickerLifecycle.swift tests/FoundryPickerLifecycleTest.swift -o /tmp/foundry-picker-ci/test
+          /tmp/foundry-picker-ci/test
+
       - name: Install build tools
         run: |
           set -euxo pipefail
