@@ -50,6 +50,12 @@ if a[4] != "-" || a[2] != "build" {
         if a[2] != "build" { exit(code) }
     }, &err, err.count)
     if rc != 0 { print(String(cString: err)); exit(1) }
+} else {
+    let seed = folder.appendingPathComponent("Toolchain/bin/sh").path
+    if henge_tl_tools_start(seed, &err, err.count) != 0 {
+        FileHandle.standardError.write(Data(("Translation initialization failed: " + String(cString: err) + "\n").utf8))
+        exit(1)
+    }
 }
 if a[2] == "build" {
     // Calls from a file, one JSON object per line: {"tool": name, ...its arguments}.

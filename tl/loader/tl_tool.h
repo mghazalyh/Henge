@@ -672,6 +672,8 @@ long tl_tool_stream_read(char *p, size_t n) { return (long)tool_read(0, p, n); }
    thread's, or, on a system thread such as a dispatch queue's, that of the tool image the call came from.
    -2 when it belongs to no tool. */
 int tl_tool_std(int n, const void *caller) {
+    /* NSFileHandle is swizzled before any translated tool runs; initialize its TLS key before inspecting it. */
+    pthread_once(&g_tool_once, tool_init);
     TlToolRun *r = tool_run_of(caller);
     return !r || r == &g_tool_none || n < 0 || n > 2 ? -2 : r->std[n];
 }

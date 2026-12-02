@@ -14,3 +14,19 @@ func hengeToolSwiftArgs(_ argc: Int32, _ argv: UnsafePointer<UnsafePointer<CChar
     box.deallocate()
     return raw
 }
+
+@_silgen_name("henge_tool_read_line") public func hengeToolReadLine(strippingNewline: Bool) -> String? {
+    var bytes: [UInt8] = []
+    var c: CChar = 0
+    while hengeSwiftToolStreamRead(&c, 1) == 1 {
+        bytes.append(UInt8(bitPattern: c))
+        if c == 10 { break }
+    }
+    if bytes.isEmpty { return nil }
+    if strippingNewline, bytes.last == 10 {
+        bytes.removeLast()
+        if bytes.last == 13 { bytes.removeLast() }
+    }
+    return String(decoding: bytes, as: UTF8.self)
+}
+@_silgen_name("tl_tool_stream_read") private func hengeSwiftToolStreamRead(_ buffer: UnsafeMutablePointer<CChar>, _ count: Int) -> Int

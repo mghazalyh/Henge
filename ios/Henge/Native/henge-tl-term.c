@@ -478,6 +478,49 @@ static void *run_thread(void *arg) {
     return NULL;
 }
 
+static pthread_mutex_t host_init_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Claim the original translation region and load an anchor executable, without starting a terminal or replacing stdio. */
+static int load_tool_host(const char *path, char *err, size_t errlen) {
+    if (henge_tl_ran_program() || atomic_load(&henge_tl_ran))
+        return snprintf(err, errlen, "One program per launch: quit Henge (swipe it away) and open it again to run another."), -1;
+    int vm = henge_vm_state();
+    if (vm == 1 || vm == 3 || vm == 4) return snprintf(err, errlen, "Stop the Mac first: a program and a Mac cannot run at once."), -1;
+    HengeDualMapping *jit = henge_ios_jit_get_mapping();
+    if (!jit || !jit->rw_addr || !jit->rx_addr) return snprintf(err, errlen, "Turn on JIT first."), -1;
+    if (jit->size < (size_t)500 << 20) return snprintf(err, errlen, "The JIT region is too small (Settings > Performance > Code cache: 1 GB or more)."), -1;
+    memset(&host, 0, sizeof host);
+    size_t keep = (size_t)16 << 20; /* the region's start stays QEMU's way of finding it; the rest is the program's */
+    tl_host_init_region(&host, jit->rx_addr + keep, jit->rw_addr + keep, jit->size - keep);
+    host.map_install_name = tl_ios_map_install_name;
+    host.shim_lookup = shim_lookup;
+    host.first_lookup = first_lookup;
+    host.log = log_line;
+    host.soft_missing = 1;
+    host.no_processes = 1;
+    host.ios_kernel_rules = 1;
+    host.tool_folders = tool_folders, host.tool_copies = tool_copies;
+    atomic_store(&henge_tl_ran, 1); /* from here the JIT region is the program's: no Mac in this launch */
+    henge_tl_mark_ran();
+    fprintf(stderr, "henge: term: loading %s\n", path);
+    image = tl_load(&host, path, err, errlen);
+    if (!image) {
+        fprintf(stderr, "henge: term: %s\n", err);
+        return -1;
+    }
+    fprintf(stderr, "henge: term: loaded at %p, %zu MB, %zu MB of the region, %d missing symbols\n", tl_image_base(image),
+            tl_image_size(image) >> 20, host.used >> 20, tl_missing_count());
+    for (int i = 0; i < tl_missing_count() && i < 20; i++) fprintf(stderr, "henge: term: missing %s\n", tl_missing_name(i));
+    return 0;
+}
+
+int henge_tl_tools_start(const char *seed, char *err, size_t errlen) {
+    pthread_mutex_lock(&host_init_lock);
+    int rc = image ? 0 : load_tool_host(seed, err, errlen);
+    pthread_mutex_unlock(&host_init_lock);
+    return rc;
+}
+
 int henge_tl_term_start(const char *path, const char *const *args, const char *const *env, const char *dir, int cols, int rows,
                         HengeTlTermOutput output, HengeTlTermOpen open_url, HengeTlTermExit ended_cb, char *err, size_t errlen) {
     if (henge_tl_ran_program() || atomic_load(&henge_tl_ran))
@@ -501,28 +544,10 @@ int henge_tl_term_start(const char *path, const char *const *args, const char *c
     }
     if (dir && chdir(dir)) fprintf(stderr, "henge: term: cannot enter %s: %s\n", dir, strerror(errno));
     signal(SIGPIPE, SIG_IGN);
-    memset(&host, 0, sizeof host);
-    size_t keep = (size_t)16 << 20; /* the region's start stays QEMU's way of finding it; the rest is the program's */
-    tl_host_init_region(&host, jit->rx_addr + keep, jit->rw_addr + keep, jit->size - keep);
-    host.map_install_name = tl_ios_map_install_name;
-    host.shim_lookup = shim_lookup;
-    host.first_lookup = first_lookup;
-    host.log = log_line;
-    host.soft_missing = 1;
-    host.no_processes = 1;
-    host.ios_kernel_rules = 1;
-    host.tool_folders = tool_folders, host.tool_copies = tool_copies;
-    atomic_store(&henge_tl_ran, 1); /* from here the JIT region is the program's: no Mac in this launch */
-    henge_tl_mark_ran();
-    fprintf(stderr, "henge: term: loading %s\n", path);
-    image = tl_load(&host, path, err, errlen);
-    if (!image) {
-        fprintf(stderr, "henge: term: %s\n", err);
-        return -1;
-    }
-    fprintf(stderr, "henge: term: loaded at %p, %zu MB, %zu MB of the region, %d missing symbols\n", tl_image_base(image),
-            tl_image_size(image) >> 20, host.used >> 20, tl_missing_count());
-    for (int i = 0; i < tl_missing_count() && i < 20; i++) fprintf(stderr, "henge: term: missing %s\n", tl_missing_name(i));
+    pthread_mutex_lock(&host_init_lock);
+    int loaded = load_tool_host(path, err, errlen);
+    pthread_mutex_unlock(&host_init_lock);
+    if (loaded) return loaded;
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv)) return snprintf(err, errlen, "No terminal: %s", strerror(errno)), -1;
     host_fd = sv[0];

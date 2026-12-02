@@ -215,38 +215,40 @@ $(ENGINE) $(DEV) $(IOS_OBJ): $(DEFS_STAMP)
 # The app's glue to it (ios/Henge/Native/henge-tl.c) on the Mac: import a disk image, describe what it holds, run a program.
 $(B)/tl_cout.o: tl/loader/tl_cout.cpp | $(B)
 	$(CXX) -O2 -g -std=c++17 -c $< -o $@
-$(B)/test_tl_glue: tests/test_tl_glue.c ios/Henge/Native/henge-tl.c $(TL_SRC) host/jit_region.c $(B)/tl_cout.o | $(B)
+$(B)/libtool_swift_args.dylib: ios/Henge/ToolSwiftArgs.swift | $(B)
+	xcrun --sdk macosx swiftc -emit-library $< -Xlinker -undefined -Xlinker dynamic_lookup -Xlinker -install_name -Xlinker @rpath/libtool_swift_args.dylib -o $@
+$(B)/test_tl_glue: tests/test_tl_glue.c ios/Henge/Native/henge-tl.c $(TL_SRC) host/jit_region.c $(B)/tl_cout.o $(B)/libtool_swift_args.dylib | $(B)
 	$(CC) $(CFLAGS) -fblocks -Iios/Henge/Native tests/test_tl_glue.c ios/Henge/Native/henge-tl.c $(filter-out %.m %.cpp,$(TL_SRC)) $(B)/tl_cout.o host/jit_region.c \
-	  -x objective-c -fobjc-arc tl/loader/tl_bundle.m tl/loader/tl_stubs.m -framework Foundation -lc++ -lz -lbz2 -lcompression -o $@
+	  -x objective-c -fobjc-arc tl/loader/tl_bundle.m tl/loader/tl_stubs.m -framework Foundation -lc++ -lz -lbz2 -lcompression -L$(B) -ltool_swift_args -Wl,-rpath,@executable_path -o $@
 # The terminal for command-line Mac programs (ios/Henge/Native/henge-tl-term.c) on the Mac.
-$(B)/test_tl_term: tests/test_tl_term.c ios/Henge/Native/henge-tl-term.c ios/Henge/Native/henge-tl.c $(TL_SRC) host/jit_region.c $(B)/tl_cout.o | $(B)
+$(B)/test_tl_term: tests/test_tl_term.c ios/Henge/Native/henge-tl-term.c ios/Henge/Native/henge-tl.c $(TL_SRC) host/jit_region.c $(B)/tl_cout.o $(B)/libtool_swift_args.dylib | $(B)
 	$(CC) $(CFLAGS) -fblocks -Iios/Henge/Native tests/test_tl_term.c ios/Henge/Native/henge-tl-term.c ios/Henge/Native/henge-tl.c $(filter-out %.m %.cpp,$(TL_SRC)) $(B)/tl_cout.o host/jit_region.c \
-	  -x objective-c -fobjc-arc tl/loader/tl_bundle.m tl/loader/tl_stubs.m -framework Foundation -lc++ -lz -lbz2 -lcompression -o $@
-$(B)/test_tl_throw: tests/test_tl_throw.c tests/tl/throw.cpp tests/tl/category.m tests/tl/exit3.c ios/Henge/Native/henge-tl-term.c ios/Henge/Native/henge-tl.c $(TL_SRC) tl/loader/tl_tool.h host/jit_region.c $(B)/tl_cout.o | $(B)
+	  -x objective-c -fobjc-arc tl/loader/tl_bundle.m tl/loader/tl_stubs.m -framework Foundation -lc++ -lz -lbz2 -lcompression -L$(B) -ltool_swift_args -Wl,-rpath,@executable_path -o $@
+$(B)/test_tl_throw: tests/test_tl_throw.c tests/tl/throw.cpp tests/tl/category.m tests/tl/exit3.c ios/Henge/Native/henge-tl-term.c ios/Henge/Native/henge-tl.c $(TL_SRC) tl/loader/tl_tool.h host/jit_region.c $(B)/tl_cout.o $(B)/libtool_swift_args.dylib | $(B)
 	$(CC) -target arm64-apple-macos13 -O1 tests/tl/exit3.c -o $(B)/tl-exit3
 	$(CC) -fobjc-arc -dynamiclib -target arm64-apple-macos13 tests/tl/category.m -framework Foundation -framework Metal -o $(B)/tl-throw-category.dylib
 	c++ -x objective-c++ -std=c++17 -fblocks -target arm64-apple-macos13 tests/tl/throw.cpp -framework Foundation -o $(B)/tl-throw
 	$(CC) $(CFLAGS) -fblocks -Iios/Henge/Native tests/test_tl_throw.c ios/Henge/Native/henge-tl-term.c ios/Henge/Native/henge-tl.c $(filter-out %.m %.cpp,$(TL_SRC)) $(B)/tl_cout.o host/jit_region.c \
-	  -x objective-c -fobjc-arc tl/loader/tl_bundle.m tl/loader/tl_stubs.m -framework Foundation -lc++ -lz -lbz2 -lcompression -o $@
+	  -x objective-c -fobjc-arc tl/loader/tl_bundle.m tl/loader/tl_stubs.m -framework Foundation -lc++ -lz -lbz2 -lcompression -L$(B) -ltool_swift_args -Wl,-rpath,@executable_path -o $@
 test-tl-throw: $(B)/test_tl_throw
 	$(B)/test_tl_throw $(CURDIR)/$(B)/tl-exit3 $(CURDIR)/$(B)/tl-throw
 .PHONY: test-tl-throw
 # The build and search tools the terminal offers (ios/Henge/ProjectBuilder.swift, ToolServer.swift) on the Mac.
-$(B)/test_project: tests/test_project.swift tests/test_project.c tests/test_project.h ios/Henge/ProjectBuilder.swift ios/Henge/ProjectMaker.swift ios/Henge/ProjectTools.swift ios/Henge/ToolServer.swift ios/Henge/Native/henge-tl-term.c ios/Henge/Native/henge-tl.c $(TL_SRC) tl/loader/tl_tool.h host/jit_region.c $(B)/tl_cout.o | $(B)
+$(B)/test_project: tests/test_project.swift tests/test_project.c tests/test_project.h ios/Henge/ProjectBuilder.swift ios/Henge/ProjectMaker.swift ios/Henge/ProjectTools.swift ios/Henge/ToolServer.swift ios/Henge/ToolSwiftArgs.swift ios/Henge/Native/henge-tl-term.c ios/Henge/Native/henge-tl.c $(TL_SRC) tl/loader/tl_tool.h host/jit_region.c $(B)/tl_cout.o | $(B)
 	$(CC) $(CFLAGS) -fblocks -Iios/Henge/Native -Itests -dynamiclib -undefined dynamic_lookup -install_name @rpath/libtest_project.dylib tests/test_project.c ios/Henge/Native/henge-tl-term.c ios/Henge/Native/henge-tl.c $(filter-out %.m %.cpp,$(TL_SRC)) $(B)/tl_cout.o host/jit_region.c \
 	  -x objective-c -fobjc-arc tl/loader/tl_bundle.m tl/loader/tl_stubs.m -framework Foundation -lc++ -lz -lbz2 -lcompression -o $(B)/libtest_project.dylib
 	cp tests/test_project.swift $(B)/main.swift
-	swiftc -O -swift-version 5 -import-objc-header tests/test_project.h -Xcc -Iios/Henge/Native -Xcc -Icore -Xcc -Ihost ios/Henge/ProjectBuilder.swift ios/Henge/ProjectMaker.swift ios/Henge/ProjectTools.swift ios/Henge/ToolServer.swift $(B)/main.swift -L$(B) -ltest_project -Xlinker -rpath -Xlinker @executable_path -o $@
+	swiftc -O -swift-version 5 -import-objc-header tests/test_project.h -Xcc -Iios/Henge/Native -Xcc -Icore -Xcc -Ihost ios/Henge/ProjectBuilder.swift ios/Henge/ProjectMaker.swift ios/Henge/ProjectTools.swift ios/Henge/ToolServer.swift ios/Henge/ToolSwiftArgs.swift $(B)/main.swift -L$(B) -ltest_project -Xlinker -rpath -Xlinker @executable_path -o $@
 
 # The glue for Mac apps with windows (ios/Henge/Native/henge-tl-app.m) on the Mac, against Henge's AppKit as tl/
 # builds it: test_tl_app APP SNAPDIR [SECONDS] runs the app and draws its windows to PNG files.
-$(B)/test_tl_app: tests/test_tl_app.m ios/Henge/Native/henge-tl-app.m ios/Henge/Native/henge-tl.c $(TL_SRC) host/jit_region.c tl/shim/appkit/*.m tl/shim/appkit/*.h | $(B)
+$(B)/test_tl_app: tests/test_tl_app.m ios/Henge/Native/henge-tl-app.m ios/Henge/Native/henge-tl.c $(TL_SRC) host/jit_region.c tl/shim/appkit/*.m tl/shim/appkit/*.h $(B)/libtool_swift_args.dylib | $(B)
 	$(MAKE) -C tl build/tlios
 	$(CC) $(CFLAGS) -fblocks -Iios/Henge/Native tests/test_tl_app.m -x objective-c -fobjc-arc ios/Henge/Native/henge-tl-app.m -x none \
 	  ios/Henge/Native/henge-tl.c $(filter-out %.m %.cpp,$(TL_SRC)) $(B)/tl_cout.o host/jit_region.c -x objective-c -fobjc-arc tl/loader/tl_bundle.m tl/loader/tl_stubs.m -x none \
 	  tl/build/shim/*.o tl/build/shim/hk_symbols.c -framework Foundation -framework QuartzCore -framework Metal -framework CoreGraphics \
 	  -framework CoreText -framework ImageIO -framework IOSurface -framework CoreVideo -framework UniformTypeIdentifiers \
-	  -lz -lbz2 -lcompression -o $@
+	  -lz -lbz2 -lcompression -L$(B) -ltool_swift_args -Wl,-rpath,@executable_path -o $@
 # Sample Mac programs for the app's Mac apps screen, as a disk image (read by the same import path as anyone's).
 $(B)/tl-samples.dmg: tests/tl/exit3.c tl/tests/hello.c tl/tests/fnd.m tl/tests/swifty.swift tl/tests/cxx.cpp tl/tests/fw.m tl/tests/fwapp.m | $(B)
 	env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET make -C tl build/hello build/fnd build/swifty build/cxx build/FW.app/Contents/MacOS/fwapp

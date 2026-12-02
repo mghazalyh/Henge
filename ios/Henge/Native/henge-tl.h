@@ -50,6 +50,8 @@ int henge_tl_term_start(const char *path, const char *const *args, const char *c
                         HengeTlTermOutput output, HengeTlTermOpen open_url, HengeTlTermExit ended, char *err, size_t errlen);
 void henge_tl_term_write(const char *bytes, size_t len);
 void henge_tl_term_resize(int cols, int rows);
+/* Initialize the same translation host for native coding agents, without a terminal. Seed is loaded, not executed. */
+int henge_tl_tools_start(const char *seed, char *err, size_t errlen);
 /* Runs a compiler or linker (a Mac command-line program) in the app beside the terminal's program, once that is
    loaded: its exit code, -1 when it could not be loaded. Again and again, one at a time. */
 typedef void (*HengeTlToolOutput)(void *context, const char *bytes, size_t len);

@@ -28,6 +28,13 @@ enum DevTools {
     static func goCall(_ name: String, _ args: [String: Any], done: @escaping (Bool, String) -> Void) {
         commandQueue.async {
             guard ensureLocalServer() else { done(false, "Cannot start local build helper"); return }
+            if ["build", "run_command", "run_program", "download", "github_download"].contains(name) {
+                let seed = TerminalSession.projects.appendingPathComponent("Toolchain/bin/sh").path
+                var error = [CChar](repeating: 0, count: 512)
+                guard henge_tl_tools_start(seed, &error, error.count) == 0 else {
+                    done(false, "Translation initialization failed: " + String(cString: error)); return
+                }
+            }
             let result = tools()[name]?.call(args) ?? (false, "Unknown tool")
             done(result.0, result.1)
         }
