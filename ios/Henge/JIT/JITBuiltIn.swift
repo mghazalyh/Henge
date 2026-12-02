@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Foundation
+import UniformTypeIdentifiers
 
 /// The private NSExtension API (ExtensionFoundation) that starts an app
 /// extension of Henge's own: the same calls LiveContainer uses to start its
@@ -64,6 +65,7 @@ enum HengeBuiltInJIT {
     }
 
     static func send(_ request: HengeJITRequest,
+                     file: URL? = nil,
                      started: @escaping () -> Void = {},
                      completion: @escaping (Result<HengeJITRequest.Response, Error>) -> Void) {
         func fail(_ code: Int, _ message: String) {
@@ -101,7 +103,7 @@ enum HengeBuiltInJIT {
         let helper = HelperRequest(extension: found, operation: request.operation.rawValue,
                                    completion: completion)
         running.append(helper)
-        helper.begin(data: data, identifier: identifier, started: started)
+        helper.begin(data: data, identifier: identifier, file: file, started: started)
     }
 
     fileprivate static func finished(_ helper: HelperRequest) {
@@ -125,7 +127,7 @@ private final class HelperRequest {
         self.completion = completion
     }
 
-    func begin(data: Data, identifier: String, started: @escaping () -> Void) {
+    func begin(data: Data, identifier: String, file: URL?, started: @escaping () -> Void) {
         // The blocks can arrive on any queue; everything below runs on the main thread.
         shim.setRequestCompletionBlock { [weak self] _, items in
             let info = (items?.first as? NSExtensionItem)?.userInfo
@@ -145,6 +147,14 @@ private final class HelperRequest {
         }
         let item = NSExtensionItem()
         item.userInfo = [HengeJITRequest.itemKey: data]
+        if let file {
+            let provider = NSItemProvider()
+            provider.registerFileRepresentation(forTypeIdentifier: UTType.data.identifier, fileOptions: [], visibility: .all) { completion in
+                completion(file, false, nil)
+                return nil
+            }
+            item.attachments = [provider]
+        }
         shim.beginExtensionRequest(withInputItems: [item]) { [weak self] uuid in
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 guard let self else { return }

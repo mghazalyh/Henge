@@ -13,6 +13,7 @@ struct HengeJITRequest: Codable, Sendable {
         /// Attach to `targetPID` and run the JIT script until it detaches.
         case enable
         case resetDDI
+        case installSignedIPA
     }
 
     let operation: Operation
@@ -22,6 +23,9 @@ struct HengeJITRequest: Codable, Sendable {
     /// The port the device is currently advertising for RemotePairing. iOS picks
     /// a new one when it boots; nil means StikJIT's default.
     let rsdPort: UInt16?
+    var installBundleID: String? = nil
+    var installVersion: String? = nil
+    var allowUpdate: Bool? = nil
 
     static func prepare(pairingData: Data, rsdPort: UInt16? = nil) -> HengeJITRequest {
         HengeJITRequest(operation: .prepare, targetPID: nil,
@@ -32,6 +36,12 @@ struct HengeJITRequest: Codable, Sendable {
                        scriptBase64: String, rsdPort: UInt16? = nil) -> HengeJITRequest {
         HengeJITRequest(operation: .enable, targetPID: targetPID,
                        pairingData: pairingData, scriptBase64: scriptBase64, rsdPort: rsdPort)
+    }
+
+    static func install(pairingData: Data, bundleID: String, version: String, allowUpdate: Bool) -> HengeJITRequest {
+        HengeJITRequest(operation: .installSignedIPA, targetPID: nil, pairingData: pairingData,
+                       scriptBase64: nil, rsdPort: nil, installBundleID: bundleID,
+                       installVersion: version, allowUpdate: allowUpdate)
     }
 
     static var resetDDI: HengeJITRequest {

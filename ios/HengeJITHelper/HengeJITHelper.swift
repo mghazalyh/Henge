@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Foundation
+import UniformTypeIdentifiers
 import StikJIT
 
 /// The debugger half of Built-in StikJIT (docs/06-built-in-jit.md).
@@ -11,7 +12,7 @@ private enum HengeJITWork {
     /// One request at a time: enabling JIT holds this queue while the debugger is attached.
     static let queue = DispatchQueue(label: "com.henge.app.jit-helper")
 
-    static func handle(_ request: HengeJITRequest) -> HengeJITRequest.Response {
+    static func handle(_ request: HengeJITRequest, attachment: URL? = nil) -> HengeJITRequest.Response {
         let manager = FileManager.default
         let root = manager.urls(for: .libraryDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("StikJIT", isDirectory: true)
@@ -96,6 +97,16 @@ private enum HengeJITWork {
                     progress: { NSLog("[HengeJIT] %@", $0) })
                 return .init(success: true, message: "Foundry detached cleanly from its built-in JIT helper." + portNote,
                              txmPresent: StikJIT.isTXMPresent)
+            case .installSignedIPA:
+                guard let attachment, let bundleID = request.installBundleID,
+                      let version = request.installVersion else {
+                    throw NSError(domain: "FoundryInstall", code: 1,
+                                  userInfo: [NSLocalizedDescriptionKey: "Missing signed IPA or metadata."])
+                }
+                let message = try StikJIT.installFoundryIPA(
+                    at: attachment, pairingFile: pairingURL, configuration: configuration,
+                    bundleID: bundleID, version: version, allowUpdate: request.allowUpdate == true)
+                return .init(success: true, message: message, txmPresent: StikJIT.isTXMPresent)
             case .resetDDI:
                 preconditionFailure("Handled above")
             }
@@ -155,19 +166,42 @@ private enum HengeJITWork {
 @objc(HengeJITHelperHandler)
 final class HengeJITHelperHandler: NSObject, NSExtensionRequestHandling {
     func beginRequest(with context: NSExtensionContext) {
-        let info = (context.inputItems.first as? NSExtensionItem)?.userInfo
-        let data = info?[HengeJITRequest.itemKey] as? Data
-        HengeJITWork.queue.async {
-            let response: HengeJITRequest.Response
-            if let data, let request = try? JSONDecoder().decode(HengeJITRequest.self, from: data) {
-                response = HengeJITWork.handle(request)
-            } else {
-                response = .init(success: false, message: "Foundry's JIT helper received no request.",
-                                 txmPresent: nil)
-            }
-            let item = NSExtensionItem()
-            item.userInfo = [HengeJITRequest.Response.itemKey: (try? JSONEncoder().encode(response)) ?? Data()]
-            context.completeRequest(returningItems: [item], completionHandler: nil)
+        let item = context.inputItems.first as? NSExtensionItem
+        let data = item?.userInfo?[HengeJITRequest.itemKey] as? Data
+        guard let data, let request = try? JSONDecoder().decode(HengeJITRequest.self, from: data) else {
+            finish(context, response: .init(success: false, message: "Foundry's JIT helper received no request.", txmPresent: nil))
+            return
         }
+        if request.operation != .installSignedIPA {
+            HengeJITWork.queue.async { self.finish(context, response: HengeJITWork.handle(request)) }
+            return
+        }
+        guard let provider = item?.attachments?.first else {
+            finish(context, response: .init(success: false, message: "Signed IPA attachment missing.", txmPresent: nil))
+            return
+        }
+        provider.loadFileRepresentation(forTypeIdentifier: UTType.data.identifier) { url, error in
+            do {
+                if let error { throw error }
+                guard let url else { throw NSError(domain: "FoundryInstall", code: 2, userInfo: [NSLocalizedDescriptionKey: "IPA attachment unavailable."]) }
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("FoundryInstall-" + UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let input = folder.appendingPathComponent("Signed.ipa")
+                do { try FileManager.default.copyItem(at: url, to: input) }
+                catch { try? FileManager.default.removeItem(at: folder); throw error }
+                HengeJITWork.queue.async {
+                    defer { try? FileManager.default.removeItem(at: folder) }
+                    self.finish(context, response: HengeJITWork.handle(request, attachment: input))
+                }
+            } catch {
+                self.finish(context, response: .init(success: false, message: error.localizedDescription, txmPresent: nil))
+            }
+        }
+    }
+
+    private func finish(_ context: NSExtensionContext, response: HengeJITRequest.Response) {
+        let item = NSExtensionItem()
+        item.userInfo = [HengeJITRequest.Response.itemKey: (try? JSONEncoder().encode(response)) ?? Data()]
+        context.completeRequest(returningItems: [item], completionHandler: nil)
     }
 }

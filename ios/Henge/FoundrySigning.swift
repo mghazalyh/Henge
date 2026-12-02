@@ -123,6 +123,10 @@ struct FoundrySigningView: View {
     @State private var importKind: ImportKind = .ipa
     @State private var importing = false
     @State private var showConfirm = false
+    @State private var showInstallConfirm = false
+    @State private var installingPaired = false
+    @State private var pairedStatus = ""
+    @AppStorage("foundry.nativeSigning.installedIDs") private var installedIDs = ""
     @State private var tlsData: Data?
     @State private var tlsPassword = ""
     @StateObject private var installer = FoundryLocalInstaller()
@@ -156,7 +160,7 @@ struct FoundrySigningView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Text("Use a unique identifier authorized by your profile. Reusing an installed app's identifier may replace that app.")
                     .font(.caption)
-            }.disabled(busy || installer.running)
+            }.disabled(busy || installingPaired || installer.running)
             Section("Local signing identity") {
                 Button(p12 == nil ? "Import signing P12" : "Replace signing P12") { choose(.certificate) }
                 Button(profile == nil ? "Import mobileprovision" : "Replace mobileprovision") { choose(.profile) }
@@ -172,27 +176,34 @@ struct FoundrySigningView: View {
                 }
                 Text("Signing credentials are never sent to OpenCode Go or an external signing server.")
                     .font(.caption)
-            }.disabled(busy || installer.running)
+            }.disabled(busy || installingPaired || installer.running)
             Section("Sign") {
                 Button(busy ? "Signing…" : "Sign IPA") { showConfirm = true }
-                    .disabled(busy || installer.running || ipa == nil || p12 == nil || profile == nil || bundleID.isEmpty || title.isEmpty)
+                    .disabled(busy || installingPaired || installer.running || ipa == nil || p12 == nil || profile == nil || bundleID.isEmpty || title.isEmpty)
                 if let output {
                     ShareLink(item: output.url) { Label("Share signed IPA", systemImage: "square.and.arrow.up") }
                     Text("Signed for \(output.bundleID). Installation is a separate system operation.").font(.caption)
                 }
                 if !notice.isEmpty { Text(notice).font(.caption) }
             }
-            Section("Install locally (experimental)") {
+            Section("Install through paired iPhone") {
+                Text("Uses the existing Foundry pairing file and LocalDevVPN. No extra signing application or HTTPS identity is needed. Keep Foundry open while the system installs.")
+                    .font(.caption)
+                Button(installingPaired ? "Installing…" : "Install signed IPA on this iPhone") { showInstallConfirm = true }
+                    .disabled(output == nil || busy || installingPaired || installer.running || !HengeBuiltInJIT.isAvailable || !JITPairingFileStore.exists)
+                if !pairedStatus.isEmpty { Text(pairedStatus).font(.caption) }
+            }
+            Section("Install via HTTPS (experimental fallback)") {
                 Text("Requires a separate HTTPS server identity trusted by iOS, with an IP subject alternative name for 127.0.0.1. The installation service listens only on this phone. No certificate trust checks are disabled.")
                     .font(.caption)
                 Button(tlsData == nil ? "Import HTTPS server P12" : "Replace HTTPS server P12") { choose(.tls) }
-                    .disabled(installer.running || busy)
+                    .disabled(installer.running || installingPaired || busy)
                 SecureField("HTTPS P12 password", text: $tlsPassword)
-                    .disabled(installer.running || busy)
+                    .disabled(installer.running || installingPaired || busy)
                 Button("Install signed IPA") {
                     guard let output, let tlsData else { return }
                     installer.start(artifact: output, tlsData: tlsData, password: tlsPassword)
-                }.disabled(output == nil || tlsData == nil || busy || installer.running)
+                }.disabled(output == nil || tlsData == nil || busy || installingPaired || installer.running)
                 if installer.running {
                     Button("Stop local installer", role: .destructive) { installer.stop() }
                 }
@@ -236,6 +247,12 @@ struct FoundrySigningView: View {
             Button("Sign \(bundleID)") { sign() }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Only sign code you own or trust. The original unsigned IPA will be preserved.") }
+        .confirmationDialog("Install this signed app?", isPresented: $showInstallConfirm, titleVisibility: .visible) {
+            Button("Install") { installPaired() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The paired installer refuses to replace an existing app unless its identifier was previously installed by this signing workspace. Updates still require your confirmation.")
+        }
         .task {
             if p12 == nil {
                 do {
@@ -249,6 +266,32 @@ struct FoundrySigningView: View {
         }
         .onDisappear { installer.stop() }
     }
+    private func installPaired() {
+        guard let output, !installingPaired, !busy, !installer.running else { return }
+        do {
+            let pairing = try JITPairingFileStore.data()
+            let previous = Set(installedIDs.split(separator: "\n").map(String.init))
+            let request = HengeJITRequest.install(pairingData: pairing, bundleID: output.bundleID,
+                                                  version: output.version, allowUpdate: previous.contains(output.bundleID))
+            installingPaired = true
+            pairedStatus = "Sending signed IPA to the paired installation service…"
+            HengeBuiltInJIT.send(request, file: output.url) { result in
+                installingPaired = false
+                switch result {
+                case .success(let response):
+                    pairedStatus = response.message
+                    if response.success {
+                        var ids = Set(installedIDs.split(separator: "\n").map(String.init))
+                        ids.insert(output.bundleID)
+                        installedIDs = ids.sorted().joined(separator: "\n")
+                    }
+                case .failure(let error):
+                    pairedStatus = error.localizedDescription
+                }
+            }
+        } catch { pairedStatus = error.localizedDescription }
+    }
+
     private func sign() {
         guard let ipa, let p12, let profile, !busy else { return }
         let credentials = SigningCredentials(p12: p12, profile: profile, password: password)

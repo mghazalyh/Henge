@@ -10,6 +10,7 @@ STIKJIT_REV=32287268fa5824f9edce4cb359f5833ce0cf7b00
 git clone --depth 1 --branch 1.9.0 https://github.com/StikDebug/StikJIT.git "$STIKJIT_ROOT"
 test "$(git -C "$STIKJIT_ROOT" rev-parse HEAD)" = "$STIKJIT_REV"
 git -C "$STIKJIT_ROOT" apply "$HENGE_ROOT/ci/stikjit-high-address.patch"
+cp "$HENGE_ROOT/ci/FoundryPairedInstall.swift" "$STIKJIT_ROOT/Sources/FoundryPairedInstall.swift"
 
 cd "$STIKJIT_ROOT"
 xcodegen generate
