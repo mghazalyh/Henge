@@ -4,7 +4,7 @@ B = build
 CC = xcrun clang
 CFLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -fblocks
 GUEST = -target arm64-apple-macos13
-LOADER = loader/tl_loader.c loader/tl_tlv.S loader/tl_bundle.m loader/tl_stubs.m
+LOADER = loader/tl_loader.c loader/tl_tlv.S loader/tl_bundle.m loader/tl_stubs.m $(B)/tl_cout.o
 
 TESTS = $(B)/hello $(B)/hello-opcodes $(B)/fnd $(B)/fnd-opcodes $(B)/swifty $(B)/cxx $(B)/FW.app/Contents/MacOS/fwapp
 
@@ -15,13 +15,16 @@ all: $(B)/tlrun $(B)/tlrun-mini $(B)/tldmg $(B)/tlios $(TESTS)
 $(B):
 	mkdir -p $(B)
 
+$(B)/tl_cout.o: loader/tl_cout.cpp | $(B)
+	xcrun --sdk macosx clang++ -O2 -g -std=c++17 -c $< -o $@
+
 $(B)/libtool_swift_args.dylib: ../ios/Henge/ToolSwiftArgs.swift | $(B)
 	xcrun --sdk macosx swiftc -emit-library $< -Xlinker -undefined -Xlinker dynamic_lookup -Xlinker -install_name -Xlinker @rpath/libtool_swift_args.dylib -o $@
 $(B)/tlrun: tools/tlrun.c $(LOADER) loader/tl_loader.h $(B)/libtool_swift_args.dylib | $(B)
-	$(CC) $(CFLAGS) -fobjc-arc tools/tlrun.c $(LOADER) -framework Foundation -L$(B) -ltool_swift_args -Wl,-rpath,@executable_path -o $@
+	$(CC) $(CFLAGS) -fobjc-arc tools/tlrun.c $(LOADER) -framework Foundation -lc++ -L$(B) -ltool_swift_args -Wl,-rpath,@executable_path -o $@
 # With the toy AppKit (shim/appkit_mini.m) standing in for the real one.
 $(B)/tlrun-mini: tools/tlrun.c $(LOADER) loader/tl_loader.h shim/appkit_mini.m shim/appkit_mini.h $(B)/libtool_swift_args.dylib | $(B)
-	$(CC) $(CFLAGS) -fobjc-arc -DTL_APPKIT_MINI tools/tlrun.c $(LOADER) shim/appkit_mini.m -framework Foundation -framework CoreText -framework CoreGraphics -framework ImageIO -L$(B) -ltool_swift_args -Wl,-rpath,@executable_path -o $@
+	$(CC) $(CFLAGS) -fobjc-arc -DTL_APPKIT_MINI tools/tlrun.c $(LOADER) shim/appkit_mini.m -framework Foundation -framework CoreText -framework CoreGraphics -framework ImageIO -lc++ -L$(B) -ltool_swift_args -Wl,-rpath,@executable_path -o $@
 
 # Henge's AppKit (shim/appkit) and tlios, which runs a Mac app the way it would run on iOS (see tools/tlios.m).
 SHIM = $(wildcard shim/appkit/*.m)
@@ -34,7 +37,7 @@ $(B)/shim/hk_symbols.c: $(SHIM_OBJ) shim/tools/hk_symbols.sh
 $(B)/tlios: tools/tlios.m $(LOADER) loader/tl_loader.h $(SHIM_OBJ) $(B)/shim/hk_symbols.c $(B)/libtool_swift_args.dylib
 	$(CC) $(CFLAGS) -fobjc-arc -Ishim/appkit tools/tlios.m $(LOADER) $(SHIM_OBJ) $(B)/shim/hk_symbols.c \
 	  -framework Foundation -framework QuartzCore -framework Metal -framework CoreGraphics -framework CoreText \
-	  -framework ImageIO -framework IOSurface -framework CoreVideo -framework UniformTypeIdentifiers -L$(B) -ltool_swift_args -Wl,-rpath,@executable_path -o $@
+	  -framework ImageIO -framework IOSurface -framework CoreVideo -framework UniformTypeIdentifiers -lc++ -L$(B) -ltool_swift_args -Wl,-rpath,@executable_path -o $@
 
 $(B)/tldmg: tools/tldmg.c $(DMG) dmg/tl_dmg.h dmg/tl_dmg_private.h | $(B)
 	$(CC) $(CFLAGS) tools/tldmg.c $(DMG) -framework CoreFoundation -lz -lbz2 -lcompression -o $@
