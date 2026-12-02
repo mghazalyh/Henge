@@ -18,9 +18,14 @@ on:
   workflow_dispatch: {}
   push:
     branches: [main, foundry-workshop]
-  pull_request:
-    branches: [main]
   
+
+permissions:
+  contents: read
+
+concurrency:
+  group: henge-build-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   HUSK: ${{ github.workspace }}/Husk
@@ -67,6 +72,26 @@ jobs:
             Husk/third_party/build
             Husk/build
           key: husk-ios-arm64-${{ hashFiles('Husk/scripts/build_ios.sh', 'Husk/scripts/fetch_sources.sh') }}
+
+      - name: Select a working Xcode 27 SDK
+        run: |
+          set -euo pipefail
+          probe="$(mktemp -t henge-sdk-probe).m"
+          printf '#import <Foundation/Foundation.h>\nint main(void) { return 0; }\n' > "$probe"
+          for xcode in /Applications/Xcode_27.2.app /Applications/Xcode_27.app /Applications/Xcode_27.1.app; do
+            test -d "$xcode/Contents/Developer" || continue
+            export DEVELOPER_DIR="$xcode/Contents/Developer"
+            sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+            echo "Checking $DEVELOPER_DIR ($sdk)"
+            if xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -isysroot "$sdk" -fsyntax-only -x objective-c "$probe"; then
+              echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+              xcodebuild -version
+              rm -f "$probe"
+              exit 0
+            fi
+          done
+          echo "::error::All installed Xcode 27 iPhoneOS SDKs failed Foundation header preflight"
+          exit 1
 
       - name: Test standalone namespace runner and IPA archive
         working-directory: Henge
@@ -152,3 +177,11 @@ jobs:
           name: Henge-tipa-${{ github.sha }}
           path: /Users/runner/Desktop/Henge.tipa
           if-no-files-found: error
+
+      - name: Upload Xcode failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcode-build-diagnostics-${{ github.run_id }}
+          path: Henge/ios/build/DerivedData.buildlog
+          if-no-files-found: ignore
